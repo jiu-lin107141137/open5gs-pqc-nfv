@@ -1,2 +1,16 @@
 option('fuzzing', type: 'boolean', value: false, description: 'Enable fuzzing tests')
 option('lib_fuzzing_engine', type : 'string', value : '', description : 'Path to the libFuzzer engine library')
+
+option(
+    'install_tls_credentials',
+    type : 'boolean',
+    value : false,
+    description : 'Install bundled Open5GS TLS credentials'
+)
+
+option(
+    'install_hnet_credentials',
+    type : 'boolean',
+    value : false,
+    description : 'Install bundled Open5GS home-network credentials'
+)

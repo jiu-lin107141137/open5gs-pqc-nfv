@@ -1,7 +1,7 @@
 services:
   nrf:
     volumes: &tls-volumes
-      - /home/user/open5gs-nfv/certs:/etc/open5gs/tls:ro
+      - ${TLS_CERT_DIR:?Set TLS_CERT_DIR}:/etc/open5gs/tls:ro
 
   amf:
     volumes: *tls-volumes

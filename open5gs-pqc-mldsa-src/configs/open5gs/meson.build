@@ -49,5 +49,9 @@ foreach file : open5gs_conf
             install_conf.format(gen, open5gs_sysconfdir))
 endforeach
 
-subdir('tls')
-subdir('hnet')
+if get_option('install_tls_credentials')
+    subdir('tls')
+endif
+if get_option('install_hnet_credentials')
+    subdir('hnet')
+endif

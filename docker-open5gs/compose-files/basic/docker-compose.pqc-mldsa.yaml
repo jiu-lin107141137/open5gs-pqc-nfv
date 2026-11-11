@@ -2,7 +2,7 @@ services:
   nrf:
     image: nrf:v2.7.6-pqc-mldsa
     volumes: &mldsa-volumes
-      - /home/user/open5gs-nfv/mldsa-certs:/etc/open5gs/tls:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
 
   amf:
     image: amf:v2.7.6-pqc-mldsa

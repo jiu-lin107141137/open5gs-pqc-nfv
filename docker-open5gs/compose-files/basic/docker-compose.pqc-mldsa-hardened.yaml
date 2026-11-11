@@ -1,19 +1,60 @@
 services:
   nrf:
     image: nrf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/nrf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   amf:
     image: amf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/amf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   smf:
     image: smf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/smf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   ausf:
     image: ausf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/ausf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   udm:
     image: udm:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/udm
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   udr:
     image: udr:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/udr
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   pcf:
     image: pcf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/pcf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   nssf:
     image: nssf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/nssf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
   bsf:
     image: bsf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/bsf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+
+  upf:
+    image: upf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/upf
+      dockerfile: Dockerfile.pqc-mldsa-hardened

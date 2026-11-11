@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+
+FROM open5gs-pqc-deps:openssl35
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y \
+    python3-pip python3-setuptools python3-wheel \
+    ninja-build meson flex bison git cmake \
+    libsctp-dev libgnutls28-dev libgcrypt-dev \
+    libmongoc-dev libbson-dev libyaml-dev \
+    libnghttp2-dev libmicrohttpd-dev \
+    libtins-dev libtalloc-dev libidn-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PKG_CONFIG_PATH="/opt/curl-pqc/lib/pkgconfig:/opt/openssl-pqc/lib64/pkgconfig:/opt/openssl-pqc/lib/pkgconfig"
+ENV PATH="/opt/curl-pqc/bin:/opt/openssl-pqc/bin:${PATH}"
+
+COPY open5gs-pqc-mldsa-src /open5gs-mldsa
+
+WORKDIR /open5gs-mldsa
+
+RUN meson setup build \
+    --prefix=/open5gs-mldsa/install \
+    -Dinstall_tls_credentials=false \
+    -Dinstall_hnet_credentials=false \
+    && ninja -j 2 -C build \
+    && ninja -C build install
