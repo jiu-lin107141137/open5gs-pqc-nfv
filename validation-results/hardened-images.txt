@@ -1,0 +1,9 @@
+[nrf:v2.7.6-pqc-mldsa-hardened] sha256:9dff3dbc462dcf4118eacababdddaa1ca43a0960bc74c053f3d4dad06d73d66b
+[amf:v2.7.6-pqc-mldsa-hardened] sha256:589254e6ce34fb6f1b5fec6bea12ad5cb88889e707cabd4b8585a71f93c21a8b
+[smf:v2.7.6-pqc-mldsa-hardened] sha256:c85053cd87b9770e329e0546f3c5786ecea37572a0231fe9d5052f818e40a04f
+[ausf:v2.7.6-pqc-mldsa-hardened] sha256:85bf8004a90fad4a5fda54d20ac4ea64f7b1c3c39b44b9203c29648041d612f7
+[udm:v2.7.6-pqc-mldsa-hardened] sha256:44195dd126a0361278142509da7690c6d5a59103fc4a2ffd994ca520d113d426
+[udr:v2.7.6-pqc-mldsa-hardened] sha256:5521949af61ea424394bfddd9e4cb2f9082b057261007e34950b9ca63966494e
+[pcf:v2.7.6-pqc-mldsa-hardened] sha256:adb48906d2802280f0fa661e6c43c78ca50a48207be43db31c13111361928f1e
+[nssf:v2.7.6-pqc-mldsa-hardened] sha256:c6f52bc9ea154aa1de1928a47de33e906e8809c4e56eb9b0facb9ab689e284dc
+[bsf:v2.7.6-pqc-mldsa-hardened] sha256:e5638cb4441e3f493da8d50b3f5f3e031047848e229dae1816a8bef2b9543f05

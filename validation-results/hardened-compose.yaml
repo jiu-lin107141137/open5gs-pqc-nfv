@@ -1,0 +1,377 @@
+name: docker-open5gs
+services:
+  amf:
+    container_name: amf
+    command:
+      - -c
+      - /etc/open5gs/custom/amf.yaml
+    configs:
+      - source: amf_config
+        target: /etc/open5gs/custom/amf.yaml
+    image: amf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - amf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/amf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      nrf:
+        condition: service_started
+        required: true
+    ports:
+      - mode: ingress
+        host_ip: 0.0.0.0
+        target: 38412
+        published: "38412"
+        protocol: sctp
+  ausf:
+    container_name: ausf
+    command:
+      - -c
+      - /etc/open5gs/custom/ausf.yaml
+    configs:
+      - source: ausf_config
+        target: /etc/open5gs/custom/ausf.yaml
+    image: ausf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - ausf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/ausf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      nrf:
+        condition: service_started
+        required: true
+  bsf:
+    container_name: bsf
+    command:
+      - -c
+      - /etc/open5gs/custom/bsf.yaml
+    configs:
+      - source: bsf_config
+        target: /etc/open5gs/custom/bsf.yaml
+    image: bsf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - bsf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/bsf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      nrf:
+        condition: service_started
+        required: true
+  db:
+    container_name: db
+    command:
+      - mongod
+      - --bind_ip
+      - 0.0.0.0
+      - --port
+      - "27017"
+    image: mongo:8.0
+    networks:
+      open5gs:
+        aliases:
+          - db.open5gs.org
+    volumes:
+      - type: volume
+        source: db_data
+        target: /data/db
+        volume: {}
+      - type: volume
+        source: db_config
+        target: /data/configdb
+        volume: {}
+  nrf:
+    container_name: nrf
+    command:
+      - -c
+      - /etc/open5gs/custom/nrf.yaml
+    configs:
+      - source: nrf_config
+        target: /etc/open5gs/custom/nrf.yaml
+    image: nrf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - nrf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/nrf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+  nssf:
+    container_name: nssf
+    command:
+      - -c
+      - /etc/open5gs/custom/nssf.yaml
+    configs:
+      - source: nssf_config
+        target: /etc/open5gs/custom/nssf.yaml
+    image: nssf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - nssf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/nssf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      nrf:
+        condition: service_started
+        required: true
+  pcf:
+    restart: unless-stopped
+    container_name: pcf
+    command:
+      - -c
+      - /etc/open5gs/custom/pcf.yaml
+    configs:
+      - source: pcf_config
+        target: /etc/open5gs/custom/pcf.yaml
+    image: pcf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - pcf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/pcf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      db:
+        condition: service_started
+        required: true
+      nrf:
+        condition: service_started
+        required: true
+  smf:
+    container_name: smf
+    command:
+      - -c
+      - /etc/open5gs/custom/smf.yaml
+    configs:
+      - source: smf_config
+        target: /etc/open5gs/custom/smf.yaml
+    image: smf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - smf.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/smf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      nrf:
+        condition: service_started
+        required: true
+      upf:
+        condition: service_started
+        required: true
+  udm:
+    container_name: udm
+    command:
+      - -c
+      - /etc/open5gs/custom/udm.yaml
+    configs:
+      - source: udm_config
+        target: /etc/open5gs/custom/udm.yaml
+    image: udm:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - udm.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/udm
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      nrf:
+        condition: service_started
+        required: true
+  udr:
+    restart: unless-stopped
+    container_name: udr
+    command:
+      - -c
+      - /etc/open5gs/custom/udr.yaml
+    configs:
+      - source: udr_config
+        target: /etc/open5gs/custom/udr.yaml
+    image: udr:v2.7.6-pqc-mldsa-hardened
+    networks:
+      open5gs:
+        aliases:
+          - udr.open5gs.org
+    volumes:
+      - type: bind
+        source: /home/user/open5gs-nfv/mldsa-certs
+        target: /etc/open5gs/tls
+        read_only: true
+        bind: {}
+    build:
+      context: /home/user/images/udr
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    depends_on:
+      db:
+        condition: service_started
+        required: true
+      nrf:
+        condition: service_started
+        required: true
+  upf:
+    container_name: upf
+    cap_add:
+      - NET_ADMIN
+    command:
+      - -c
+      - /etc/open5gs/custom/upf.yaml
+    configs:
+      - source: upf_config
+        target: /etc/open5gs/custom/upf.yaml
+    extra_hosts:
+      - docker-host.external-ip=10.0.2.15
+    image: upf:v2.7.6
+    networks:
+      open5gs:
+        aliases:
+          - upf.open5gs.org
+    privileged: true
+    build:
+      context: /home/user/images/upf
+      dockerfile: Dockerfile
+      args:
+        OPEN5GS_VERSION: v2.7.6
+        UBUNTU_VERSION: jammy
+    ports:
+      - mode: ingress
+        host_ip: 0.0.0.0
+        target: 2152
+        published: "2152"
+        protocol: udp
+networks:
+  open5gs:
+    name: open5gs
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-ogs
+    ipam:
+      config:
+        - subnet: 10.33.33.0/24
+volumes:
+  db_config:
+    name: open5gs_db_config
+    labels:
+      org.open5gs.mongodb_version: "8.0"
+  db_data:
+    name: open5gs_db_data
+    labels:
+      org.open5gs.mongodb_version: "8.0"
+configs:
+  amf_config:
+    name: docker-open5gs_amf_config
+    file: /home/user/configs/basic/amf.yaml
+  ausf_config:
+    name: docker-open5gs_ausf_config
+    file: /home/user/configs/basic/ausf.yaml
+  bsf_config:
+    name: docker-open5gs_bsf_config
+    file: /home/user/configs/basic/bsf.yaml
+  nrf_config:
+    name: docker-open5gs_nrf_config
+    file: /home/user/configs/basic/nrf.yaml
+  nssf_config:
+    name: docker-open5gs_nssf_config
+    file: /home/user/configs/basic/nssf.yaml
+  pcf_config:
+    name: docker-open5gs_pcf_config
+    file: /home/user/configs/basic/pcf.yaml
+  smf_config:
+    name: docker-open5gs_smf_config
+    file: /home/user/configs/basic/smf.yaml
+  udm_config:
+    name: docker-open5gs_udm_config
+    file: /home/user/configs/basic/udm.yaml
+  udr_config:
+    name: docker-open5gs_udr_config
+    file: /home/user/configs/basic/udr.yaml
+  upf_config:
+    name: docker-open5gs_upf_config
+    file: /home/user/configs/basic/upf.yaml

@@ -1,0 +1,32 @@
+# Credentials and private keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Certificates and local test PKI
+mldsa-certs/
+security-tests/
+
+# Build artifacts
+**/build/
+**/install/
+**/meson-logs/
+**/meson-private/
+
+# Docker exports
+*.tar
+*.tar.gz
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local files
+*.log
+*.swp
+.DS_Store
