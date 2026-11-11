@@ -1,0 +1,28 @@
+logger:
+  file:
+    path: /var/log/open5gs/nssf.log
+
+global:
+
+nssf:
+  default:
+    tls:
+      server:
+        scheme: https
+        private_key: /etc/open5gs/tls/nssf.key
+        cert: /etc/open5gs/tls/nssf.crt
+      client:
+        scheme: https
+        cacert: /etc/open5gs/tls/ca.crt
+  sbi:
+    server:
+      - address: nssf.open5gs.org
+        port: 443
+    client:
+      nrf:
+        - uri: https://nrf.open5gs.org:443
+      nsi:
+        - uri: https://nrf.open5gs.org:443
+          s_nssai:
+            sst: 1
+            sd: 1

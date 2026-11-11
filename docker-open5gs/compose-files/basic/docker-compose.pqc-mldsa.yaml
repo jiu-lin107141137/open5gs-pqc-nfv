@@ -1,0 +1,37 @@
+services:
+  nrf:
+    image: nrf:v2.7.6-pqc-mldsa
+    volumes: &mldsa-volumes
+      - /home/user/open5gs-nfv/mldsa-certs:/etc/open5gs/tls:ro
+
+  amf:
+    image: amf:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  smf:
+    image: smf:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  ausf:
+    image: ausf:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  udm:
+    image: udm:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  udr:
+    image: udr:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  pcf:
+    image: pcf:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  nssf:
+    image: nssf:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes
+
+  bsf:
+    image: bsf:v2.7.6-pqc-mldsa
+    volumes: *mldsa-volumes

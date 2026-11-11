@@ -1,0 +1,39 @@
+logger:
+  file:
+    path: /var/log/open5gs/smf.log
+
+global:
+
+smf:
+  default:
+    tls:
+      server:
+        scheme: https
+        private_key: /etc/open5gs/tls/smf.key
+        cert: /etc/open5gs/tls/smf.crt
+      client:
+        scheme: https
+        cacert: /etc/open5gs/tls/ca.crt
+  sbi:
+    server:
+      - address: smf.open5gs.org
+        port: 443
+    client:
+      nrf:
+        - uri: https://nrf.open5gs.org:443
+  pfcp:
+    server:
+      - address: smf.open5gs.org
+    client:
+      upf:
+        - address: upf.open5gs.org
+  gtpu:
+    server:
+      - address: smf.open5gs.org
+  session:
+    - subnet: 10.45.0.0/16
+      gateway: 10.45.0.1
+  dns:
+    - 8.8.8.8
+    - 8.8.4.4
+  mtu: 1400

@@ -1,0 +1,19 @@
+services:
+  nrf:
+    image: nrf:v2.7.6-pqc-mldsa-hardened
+  amf:
+    image: amf:v2.7.6-pqc-mldsa-hardened
+  smf:
+    image: smf:v2.7.6-pqc-mldsa-hardened
+  ausf:
+    image: ausf:v2.7.6-pqc-mldsa-hardened
+  udm:
+    image: udm:v2.7.6-pqc-mldsa-hardened
+  udr:
+    image: udr:v2.7.6-pqc-mldsa-hardened
+  pcf:
+    image: pcf:v2.7.6-pqc-mldsa-hardened
+  nssf:
+    image: nssf:v2.7.6-pqc-mldsa-hardened
+  bsf:
+    image: bsf:v2.7.6-pqc-mldsa-hardened

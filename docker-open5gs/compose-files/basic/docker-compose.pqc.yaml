@@ -1,0 +1,19 @@
+services:
+  nrf:
+    image: nrf:v2.7.6-pqc
+  amf:
+    image: amf:v2.7.6-pqc
+  smf:
+    image: smf:v2.7.6-pqc
+  ausf:
+    image: ausf:v2.7.6-pqc
+  udm:
+    image: udm:v2.7.6-pqc
+  udr:
+    image: udr:v2.7.6-pqc
+  pcf:
+    image: pcf:v2.7.6-pqc
+  nssf:
+    image: nssf:v2.7.6-pqc
+  bsf:
+    image: bsf:v2.7.6-pqc

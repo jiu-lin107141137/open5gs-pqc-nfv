@@ -1,0 +1,20 @@
+logger:
+  file:
+    path: /var/log/open5gs/nrf.log
+
+global:
+
+nrf:
+  default:
+    tls:
+      server:
+        scheme: https
+        private_key: /etc/open5gs/tls/nrf.key
+        cert: /etc/open5gs/tls/nrf.crt
+      client:
+        scheme: https
+        cacert: /etc/open5gs/tls/ca.crt
+  sbi:
+    server:
+      - address: nrf.open5gs.org
+        port: 443

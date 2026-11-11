@@ -1,0 +1,25 @@
+db_uri: mongodb://db.open5gs.org/open5gs
+
+logger:
+  file:
+    path: /var/log/open5gs/pcf.log
+
+global:
+
+pcf:
+  default:
+    tls:
+      server:
+        scheme: https
+        private_key: /etc/open5gs/tls/pcf.key
+        cert: /etc/open5gs/tls/pcf.crt
+      client:
+        scheme: https
+        cacert: /etc/open5gs/tls/ca.crt
+  sbi:
+    server:
+      - address: pcf.open5gs.org
+        port: 443
+    client:
+      nrf:
+        - uri: https://nrf.open5gs.org:443

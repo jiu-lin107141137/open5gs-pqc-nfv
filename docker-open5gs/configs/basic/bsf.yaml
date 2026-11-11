@@ -1,0 +1,23 @@
+logger:
+  file:
+    path: /var/log/open5gs/bsf.log
+
+global:
+
+bsf:
+  default:
+    tls:
+      server:
+        scheme: https
+        private_key: /etc/open5gs/tls/bsf.key
+        cert: /etc/open5gs/tls/bsf.crt
+      client:
+        scheme: https
+        cacert: /etc/open5gs/tls/ca.crt
+  sbi:
+    server:
+      - address: bsf.open5gs.org
+        port: 443
+    client:
+      nrf:
+        - uri: https://nrf.open5gs.org:443

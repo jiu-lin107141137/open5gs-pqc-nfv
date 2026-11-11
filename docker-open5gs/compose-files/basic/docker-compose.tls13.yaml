@@ -1,0 +1,20 @@
+services:
+  nrf:
+    image: nrf:v2.7.6-tls13
+  amf:
+    image: amf:v2.7.6-tls13
+  smf:
+    image: smf:v2.7.6-tls13
+  ausf:
+    image: ausf:v2.7.6-tls13
+  udm:
+    image: udm:v2.7.6-tls13
+  udr:
+    image: udr:v2.7.6-tls13
+  pcf:
+    image: pcf:v2.7.6-tls13
+  nssf:
+    image: nssf:v2.7.6-tls13
+  bsf:
+    image: bsf:v2.7.6-tls13
+

@@ -1,0 +1,28 @@
+services:
+  nrf:
+    volumes: &tls-volumes
+      - /home/user/open5gs-nfv/certs:/etc/open5gs/tls:ro
+
+  amf:
+    volumes: *tls-volumes
+
+  smf:
+    volumes: *tls-volumes
+
+  ausf:
+    volumes: *tls-volumes
+
+  udm:
+    volumes: *tls-volumes
+
+  udr:
+    volumes: *tls-volumes
+
+  pcf:
+    volumes: *tls-volumes
+
+  nssf:
+    volumes: *tls-volumes
+
+  bsf:
+    volumes: *tls-volumes

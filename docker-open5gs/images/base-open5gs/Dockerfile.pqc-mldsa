@@ -1,0 +1,10 @@
+# syntax=docker/dockerfile:1
+
+FROM base-open5gs:v2.7.6-pqc-noble
+
+COPY open5gs-pqc-mldsa-src /open5gs-mldsa
+
+RUN cd /open5gs-mldsa && \
+    meson setup build --prefix=/open5gs-mldsa/install && \
+    ninja -j 2 -C build && \
+    ninja -C build install
