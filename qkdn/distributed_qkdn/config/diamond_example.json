@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "pki": "../.state/diamond-pki",
+  "haproxy": "/usr/sbin/haproxy",
+  "controller": {
+    "id": "controller",
+    "bind": "127.0.0.1",
+    "host": "127.0.0.1",
+    "port": 19600,
+    "backend_port": 19700,
+    "server_name": "gateway.local"
+  },
+  "nodes": [
+    {
+      "id": "A",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19601,
+      "backend_port": 19701,
+      "server_name": "gateway.local",
+      "etsi_port": 19611,
+      "etsi_backend_port": 19711
+    },
+    {
+      "id": "B",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19602,
+      "backend_port": 19702,
+      "server_name": "gateway.local",
+      "etsi_port": 19612,
+      "etsi_backend_port": 19712
+    },
+    {
+      "id": "C",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19603,
+      "backend_port": 19703,
+      "server_name": "gateway.local",
+      "etsi_port": 19613,
+      "etsi_backend_port": 19713
+    },
+    {
+      "id": "D",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19604,
+      "backend_port": 19704,
+      "server_name": "gateway.local",
+      "etsi_port": 19614,
+      "etsi_backend_port": 19714
+    }
+  ],
+  "links": [
+    {
+      "id": "AB",
+      "tx": "A",
+      "rx": "B",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0.01,
+        "noise_model": "bit_flip",
+        "noise_probability": 0.02
+      }
+    },
+    {
+      "id": "BC",
+      "tx": "B",
+      "rx": "C",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0.01,
+        "noise_model": "bit_flip",
+        "noise_probability": 0.02
+      }
+    },
+    {
+      "id": "AD",
+      "tx": "A",
+      "rx": "D",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0.01,
+        "noise_model": "bit_flip",
+        "noise_probability": 0.02
+      }
+    },
+    {
+      "id": "DC",
+      "tx": "D",
+      "rx": "C",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0.01,
+        "noise_model": "bit_flip",
+        "noise_probability": 0.02
+      }
+    }
+  ],
+  "km": {
+    "capacity_bits": 160000000,
+    "key_ttl_seconds": 3600,
+    "reservation_ttl_seconds": 60
+  },
+  "saes": [
+    {
+      "id": "SAE-A",
+      "node": "A",
+      "peers": [
+        "SAE-C"
+      ]
+    },
+    {
+      "id": "SAE-C",
+      "node": "C",
+      "peers": [
+        "SAE-A"
+      ]
+    }
+  ],
+  "generation": {
+    "enabled": true,
+    "target_bits": 144000000,
+    "resume_bits": 128000000,
+    "round_interval_seconds": 0.1,
+    "poll_seconds": 1,
+    "retry_seconds": 1
+  },
+  "dashboard": {
+    "enabled": true,
+    "port": 8767,
+    "telemetry_interval_seconds": 1,
+    "stale_after_seconds": 4,
+    "offline_after_seconds": 12
+  }
+}

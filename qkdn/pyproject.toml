@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68,<76"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qkdn-simulator"
+version = "0.1.0"
+description = "Research-oriented real-time QKDN simulator"
+requires-python = ">=3.10,<3.11"
+dependencies = []
+
+[project.optional-dependencies]
+chat = ["cryptography==46.0.3"]
+test = ["pytest>=7,<10"]
+
+[tool.setuptools.packages.find]
+include = ["qkdn_simulator*", "distributed_qkdn*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"distributed_qkdn" = ["README.md"]
+"distributed_qkdn.manager.dashboard" = ["static/*.html", "static/*.css", "static/*.js"]
+"distributed_qkdn.config" = ["example.json", "relay_example.json", "direct_example.json", "expiry_example.json", "relay_expiry_example.json", "diamond_example.json", "mesh8_example.json", "openssl.cnf"]
+"qkdn_simulator.dashboard" = ["static/*.html", "static/*.css", "static/*.js"]
+
+"qkdn_simulator.gateway" = ["*.cnf", "*.cfg"]

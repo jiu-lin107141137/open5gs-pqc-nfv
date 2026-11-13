@@ -1,0 +1,24 @@
+{
+  "recorded_date": "2026-11-13",
+  "timezone": "Asia/Taipei",
+  "purpose": "Source checkpoint and Docker teammate handoff before fresh migration testing",
+  "handoff_guide": "docs/migration_handoff.md",
+  "source_manifest": "docs/checkpoints/source-20261113.sha256",
+  "latest_local_validation": {"targeted_tests_passed": 88},
+  "operator_reported": {
+    "last_combined_regression": "dist/regression/20261112T153602Z-efa91668/summary.json",
+    "combined_checks_passed": 16,
+    "combined_regression_predates_latest_api_and_material_changes": true,
+    "etsi_variable_size_and_split_combine_checks_passed": true,
+    "stress_summary": "dist/mesh-stress-01/summary.json",
+    "stress_status": "completed_with_failures",
+    "stress_failure_reason": "relay_no_paired_route"
+  },
+  "next_steps": [
+    "Fresh qkdn-migrate project on current VM using independent credentials and volumes",
+    "Repeat migration on teammate host",
+    "Integrate external applications through their own SAE identities and direct HTTPS",
+    "Refresh every selected deployment and rerun combined regression"
+  ],
+  "not_included": ["Private credentials", "Live key material", "Docker named volumes", "Automatic live-state migration"]
+}

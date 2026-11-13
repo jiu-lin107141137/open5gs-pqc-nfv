@@ -1,0 +1,12 @@
+# Must be loaded before Python imports ssl. No classical fallback.
+openssl_conf = openssl_init
+config_diagnostics = 1
+[openssl_init]
+ssl_conf = ssl_section
+[ssl_section]
+system_default = qkdn_policy
+[qkdn_policy]
+MinProtocol = TLSv1.3
+MaxProtocol = TLSv1.3
+Groups = X25519MLKEM768
+SignatureAlgorithms = mldsa65

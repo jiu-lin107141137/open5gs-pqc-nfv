@@ -1,0 +1,229 @@
+# Run each deployment from the repository root in its own terminal/server.
+# In EACH terminal:
+conda activate netSquid
+cd ~/netSquid/qkd_sim
+export OPENSSL_CONF="$PWD/distributed_qkdn/config/openssl.cnf"
+
+# SETUP: first-time PKI only (do not rerun against an existing PKI):
+# python -m distributed_qkdn.utils init-pki --config distributed_qkdn/config/example.json
+
+# SETUP: for an existing PKI, add missing SAE identities without replacing node certificates:
+python -m distributed_qkdn.utils add-sae-identities --config distributed_qkdn/config/example.json
+
+# TERMINAL 1: activate only the network controller and its HAProxy.
+python -m distributed_qkdn.manager \
+  --config distributed_qkdn/config/example.json \
+  --state-dir distributed_qkdn/.state/runtime
+
+# TERMINAL 2: activate only node A and its HAProxy.
+python -m distributed_qkdn.node --node-id A \
+  --config distributed_qkdn/config/example.json \
+  --state-dir distributed_qkdn/.state/runtime
+
+# TERMINAL 3: activate only node B and its HAProxy.
+python -m distributed_qkdn.node --node-id B \
+  --config distributed_qkdn/config/example.json \
+  --state-dir distributed_qkdn/.state/runtime
+
+# OPTIONAL: start all deployments with the local helper INSTEAD of terminals 1–3.
+# python -m distributed_qkdn.tools.local_deployment --config distributed_qkdn/config/example.json --state-dir distributed_qkdn/.state/runtime
+
+# TERMINAL 4: controller administration.
+# Running links now generate continuously, stop at the target, and refill after consumption.
+python -m distributed_qkdn.manager status --config distributed_qkdn/config/example.json
+# Optional diagnostic: request one extra round (not needed to start generation).
+python -m distributed_qkdn.manager run-link --config distributed_qkdn/config/example.json --link-id AB
+
+# Pause, update the channel, and resume at a round boundary.
+python -m distributed_qkdn.manager control-link \
+  --config distributed_qkdn/config/example.json --link-id AB --action pause
+python -m distributed_qkdn.manager control-link \
+  --config distributed_qkdn/config/example.json --link-id AB --action configure \
+  --parameters '{"loss_probability":0.05,"noise_model":"bit_flip","noise_probability":0.001}'
+python -m distributed_qkdn.manager control-link \
+  --config distributed_qkdn/config/example.json --link-id AB --action resume
+python -m distributed_qkdn.manager run-link --config distributed_qkdn/config/example.json --link-id AB
+
+# If an update was interrupted, restore connectivity and run:
+# python -m distributed_qkdn.manager control-link --config distributed_qkdn/config/example.json --link-id AB --action reconcile
+
+# SAE CLIENT TERMINALS: run after at least one successful BB84 round.
+# Use fresh output filenames for each request; existing files are never overwritten.
+python -m distributed_qkdn.clients.sae status \
+  --config distributed_qkdn/config/example.json --sae-id SAE-A --peer-sae SAE-B
+python -m distributed_qkdn.clients.sae get \
+  --config distributed_qkdn/config/example.json --sae-id SAE-A --peer-sae SAE-B \
+  --output distributed_qkdn/.state/master-key.json
+
+# Pass only this key ID to the other SAE; its private key remains separate.
+qkd_key_id=$(python -c 'import json; print(json.load(open("distributed_qkdn/.state/master-key.json"))["result"]["keys"][0]["key_ID"])')
+python -m distributed_qkdn.clients.sae retrieve \
+  --config distributed_qkdn/config/example.json --sae-id SAE-B --peer-sae SAE-A \
+  --key-id "$qkd_key_id" --output distributed_qkdn/.state/slave-key.json
+
+# STAGE SIX: separate A–B–C relay demo (distinct ports/PKI/state).
+# First-time setup only:
+# python -m distributed_qkdn.utils init-pki --config distributed_qkdn/config/relay_example.json
+
+# Four separate terminals, with the environment setup at the top of this file:
+# python -m distributed_qkdn.manager --config distributed_qkdn/config/relay_example.json --state-dir distributed_qkdn/.state/relay-runtime
+# python -m distributed_qkdn.node --node-id A --config distributed_qkdn/config/relay_example.json --state-dir distributed_qkdn/.state/relay-runtime
+# python -m distributed_qkdn.node --node-id B --config distributed_qkdn/config/relay_example.json --state-dir distributed_qkdn/.state/relay-runtime
+# python -m distributed_qkdn.node --node-id C --config distributed_qkdn/config/relay_example.json --state-dir distributed_qkdn/.state/relay-runtime
+
+# Wait for AB >= 512 available bits and BC >= 256 available bits.
+# python -m distributed_qkdn.manager status --config distributed_qkdn/config/relay_example.json
+# python -m distributed_qkdn.clients.sae get --config distributed_qkdn/config/relay_example.json --sae-id SAE-A --peer-sae SAE-C --output distributed_qkdn/.state/relay-master.json
+# qkd_relay_id=$(python -c 'import json; print(json.load(open("distributed_qkdn/.state/relay-master.json"))["result"]["keys"][0]["key_ID"])')
+# python -m distributed_qkdn.clients.sae retrieve --config distributed_qkdn/config/relay_example.json --sae-id SAE-C --peer-sae SAE-A --key-id "$qkd_relay_id" --output distributed_qkdn/.state/relay-slave.json
+
+# STAGE SEVEN: the dashboard starts with the manager; no separate activation needed.
+# After upgrading, restart the manager AND nodes with the same state directories.
+# Two-node example: open http://127.0.0.1:8766 on the controller host.
+# Relay example: open http://127.0.0.1:8767 on the controller host.
+# Node telemetry uses PQC RPC through HAProxy. The browser view is local and read-only.
+# Use manager status for the same cached telemetry alongside live authenticated status.
+
+# MULTI-SERVER TOOLING: preserve current topology/ports and prepare isolated bundles.
+# Output must be new. Existing localhost PKI/state are not changed.
+# python -m distributed_qkdn.deployment prepare --config distributed_qkdn/config/relay_example.json --output dist/qkdn-multiserver --days 30
+# Current hosts are 127.0.0.1: edit routable host/bind/server_name values BEFORE packaging for separate machines.
+# Copy only the appropriate role archive to each host; keep authority/ on the provisioning machine.
+# On each host: conda activate netSquid; cd <extracted-bundle>; bash check.sh; bash run.sh
+# After all peers start: bash check.sh --network
+# In manager bundle: bash admin.sh status
+# Optional user unit: bash service.sh --output qkdn.service (see deployment/README.md for installation).
+
+# CURRENT VM: isolated bundle deployments (separate processes, credentials, and state).
+# Running process IDs and logs: dist/qkdn-multiserver/vm-processes.json
+# Dashboard: http://127.0.0.1:8767
+# Inspect/administer the running manager:
+# QKDN_PYTHON="$CONDA_PREFIX/bin/python" bash dist/qkdn-multiserver/bundles/manager-controller/admin.sh status
+# Check a node's authenticated connections:
+# QKDN_PYTHON="$CONDA_PREFIX/bin/python" bash dist/qkdn-multiserver/bundles/node-A/check.sh --network
+# Runtime logs: dist/qkdn-multiserver/bundles/<role-folder>/logs/console.log
+# State: dist/qkdn-multiserver/bundles/<role-folder>/state/
+# Do not start another simulation on the same ports while these deployments run.
+# Docker: manager + A/B/C in separate containers, each with its own HAProxy/state.
+# Prepared output: dist/qkdn-docker (do not regenerate over an existing directory).
+# Requires Docker Engine and Compose v2.
+# cd dist/qkdn-docker
+# sudo docker compose -f compose.json build
+# sudo docker compose -f compose.json up -d --wait --wait-timeout 180
+# Dashboard: http://127.0.0.1:18767
+# sudo docker compose -f compose.json ps
+# sudo docker compose -f compose.json down  # preserves key/state volumes
+# Full instructions: distributed_qkdn/deployment/docker/README.md
+# Automated Docker relay + graceful B restart test (from repository root):
+# sudo python3 scripts/test_docker_simulation.py
+# Abrupt B failure + interrupted reservation quarantine (from repository root):
+# sudo python3 scripts/test_docker_simulation.py --crash
+# Relay prepare/forward lost acknowledgments (from repository root):
+# sudo python3 scripts/test_docker_simulation.py --lost-ack
+# Relay crash immediately after remote prepare/forward commit:
+# sudo python3 scripts/test_docker_simulation.py --relay-crash
+# Update Docker source snapshots for automatic conservative recovery:
+# sudo docker compose -f dist/qkdn-docker/compose.json down
+# sudo python3 scripts/update_docker_sources.py
+# sudo docker compose -f dist/qkdn-docker/compose.json up -d --wait --wait-timeout 180
+# Verify automatic orphan retirement after refreshing bundles:
+# sudo python3 scripts/test_docker_simulation.py --recovery
+# Docker asymmetric inventory recovery (refresh bundle sources first):
+# sudo python3 scripts/test_docker_simulation.py --inventory-recovery
+# Separate direct A/B recovery deployment (already prepared; dashboard 18768):
+# sudo docker compose -f dist/qkdn-direct/compose.json up -d --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_simulation.py --compose dist/qkdn-direct/compose.json --direct-recovery
+# Distributed console chat (A-C via Docker relay; bundles already prepared):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh check --bundle dist/qkdn-chat
+# Interactive, one terminal each:
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh run --bundle dist/qkdn-chat/alice
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh run --bundle dist/qkdn-chat/bob
+# Chat relay outage/recovery (exit interactive parties first):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh check-outage --bundle dist/qkdn-chat
+# Chat load test: exit interactive clients first; output path must be new.
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh load --bundle dist/qkdn-chat --messages 20 --concurrency 1 --output dist/chat-load-20.json
+# Re-test bounded relay admission after stopping/refreshing/starting Docker bundles:
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh load --bundle dist/qkdn-chat --messages 20 --concurrency 2 --output dist/chat-load-20-c2-admission.json
+# Profile chat stages (refresh Docker sources first for in-container timings):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh load --bundle dist/qkdn-chat --messages 20 --concurrency 2 --output dist/chat-profile-20-c2.json
+# Persistent SAE benchmark (refresh Docker sources first; no image rebuild):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh load --bundle dist/qkdn-chat --persistent-sae --messages 20 --concurrency 2 --output dist/chat-persistent-20-c2.json
+# Persistent SAE worker death after successful allocation/retrieval:
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh check-worker-failure --bundle dist/qkdn-chat
+# Full regression suite: close interactive chat and other tests first.
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh
+# Optional direct project (must already be running): add --include-direct
+# Reports: dist/regression/<timestamp>-<suffix>/summary.json and load.json
+# Architecture, verified baseline, deployment layout and limitations:
+# docs/distributed_status.md
+# Sustained chat load + read-only CPU/memory/PIDs sampling (about 5 minutes):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh load --bundle dist/qkdn-chat --persistent-sae --messages 1000 --concurrency 2 --sample-resources --resource-interval 10 --output dist/chat-sustained-1000-c2.json
+# Isolated Docker key/grant/reservation expiry (live pools unchanged):
+# sudo python3 scripts/test_docker_expiry.py
+# Add --include-expiry to run_distributed_regression.sh for this optional check.
+# Isolated short-TTL SAE HTTPS expiry (already prepared; dashboard 18769):
+# sudo docker compose -f dist/qkdn-expiry/compose.json up -d --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_https_expiry.py
+# Stop extra test containers afterward:
+# sudo docker compose -f dist/qkdn-expiry/compose.json stop
+# Expanded regression with isolated KM + real HTTPS expiry (expiry project must be running):
+# sudo docker compose -f dist/qkdn-expiry/compose.json up -d --wait --wait-timeout 180
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --include-expiry --include-https-expiry
+# Retest inventory after refreshing manager/node sources for recent-quarantine priority:
+# sudo python3 scripts/test_docker_simulation.py --compose dist/qkdn-docker/compose.json --inventory-recovery --timeout 600
+# Isolated key expiry during relay forwarding (prepared; dashboard 18770):
+# sudo docker compose -f dist/qkdn-relay-expiry/compose.json up -d --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_relay_expiry.py
+# sudo docker compose -f dist/qkdn-relay-expiry/compose.json stop
+# Add verified relay-forwarding expiry to expanded regression (start both expiry projects first):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --include-expiry --include-https-expiry --include-relay-expiry
+# Controller restart during active chat traffic (close interactive clients first):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh check-controller-restart --bundle dist/qkdn-chat --persistent-sae
+# Add controller restart to expanded regression (13 checks; expiry projects must be running):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --include-expiry --include-https-expiry --include-relay-expiry --include-controller-restart
+# Explicitly start only selected deployments, then run the verified 13-check selection:
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --start-required --include-expiry --include-https-expiry --include-relay-expiry --include-controller-restart
+# Live channel changes during chat (refresh main Docker sources first):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_chat.sh check-channel-update --bundle dist/qkdn-chat --persistent-sae
+# Expanded 14-check selection with verified live channel updates (combined run pending):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --start-required --include-expiry --include-https-expiry --include-relay-expiry --include-controller-restart --include-channel-update
+# Interrupted channel activation, B restart, controller reconciliation and policy restore:
+# sudo python3 scripts/test_docker_config_recovery.py
+# Expanded 15-check selection, including verified configuration interruption (combined run pending):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --start-required --include-expiry --include-https-expiry --include-relay-expiry --include-controller-restart --include-channel-update --include-config-recovery
+# Isolated A-B-C / A-D-C alternate-route test (prepared; dashboard 18771):
+# sudo docker compose -f dist/qkdn-diamond/compose.json up -d --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_alternate_route.py
+# sudo docker compose -f dist/qkdn-diamond/compose.json stop
+# Eight-node / twelve-link isolated mesh (prepared; dashboard 18772):
+# sudo docker compose -f dist/qkdn-mesh8/compose.json up -d --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_mesh.py
+# sudo docker compose -f dist/qkdn-mesh8/compose.json stop
+# Topology and generation policy: docs/distributed_mesh.md
+# Saved progress and teammate migration checklist (fresh credentials, separate project):
+# docs/migration_handoff.md
+# After following provisioning in the guide:
+# sudo docker compose -f dist/qkdn-migrate/compose.json up -d --no-build --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_etsi014.py --compose dist/qkdn-migrate/compose.json
+# Staged mesh stress after split/combine update (all mesh roles must be refreshed):
+# sudo docker compose -f dist/qkdn-mesh8/compose.json down
+# sudo python3 scripts/update_docker_sources.py --deployment dist/qkdn-mesh8
+# sudo docker compose -f dist/qkdn-mesh8/compose.json up -d --wait --wait-timeout 180
+# sudo env PYTHONPATH="$PWD/.chat-deps:$PWD" "$HOME/anaconda3/envs/netSquid/bin/python" scripts/stress_docker_mesh.py --output dist/mesh-stress-01
+# ETSI 014 API update: refresh main sources first (changed unavailable-key response: HTTP 400):
+# sudo docker compose -f dist/qkdn-docker/compose.json down
+# sudo python3 scripts/update_docker_sources.py
+# sudo docker compose -f dist/qkdn-docker/compose.json up -d --wait --wait-timeout 180
+# sudo python3 scripts/test_docker_etsi014.py
+# Variable application keys (128–4096 bits in multiples of 8, default 256):
+# sudo docker compose -f dist/qkdn-docker/compose.json run --rm sae-sae-a get --peer-sae SAE-C --number 1 --size 512
+# API profile and refresh notes for other projects: docs/distributed_etsi014.md
+# Paired-inventory comparison: same workload and prefill floor; new metadata reports:
+# sudo env PYTHONPATH="$PWD/.chat-deps:$PWD" "$HOME/anaconda3/envs/netSquid/bin/python" scripts/load_docker_mesh.py --requests 700 --concurrency 4 --interval 0 --prefill-blocks 128 --prefill-timeout 600 --output dist/mesh-load-700-c4-inventory.json
+# sudo env PYTHONPATH="$PWD/.chat-deps:$PWD" "$HOME/anaconda3/envs/netSquid/bin/python" scripts/load_docker_mesh.py --requests 700 --concurrency 8 --interval 0 --prefill-blocks 128 --prefill-timeout 600 --output dist/mesh-load-700-c8-inventory.json
+# Mesh load: 1000 allocations, 4 concurrent delivery pairs, zero submission interval:
+# sudo env PYTHONPATH="$PWD/.chat-deps:$PWD" "$HOME/anaconda3/envs/netSquid/bin/python" scripts/load_docker_mesh.py --requests 1000 --concurrency 4 --interval 0 --output dist/mesh-load-1000-c4.json
+# Higher mesh load: 2000 allocations, 8 concurrent delivery pairs, zero interval:
+# sudo env PYTHONPATH="$PWD/.chat-deps:$PWD" "$HOME/anaconda3/envs/netSquid/bin/python" scripts/load_docker_mesh.py --requests 2000 --concurrency 8 --interval 0 --output dist/mesh-load-2000-c8.json
+# Verified 16-check regression with eight-node routing (20261112T153602Z-efa91668):
+# sudo env QKDN_PYTHON="$HOME/anaconda3/envs/netSquid/bin/python" bash scripts/run_distributed_regression.sh --start-required --include-expiry --include-https-expiry --include-relay-expiry --include-controller-restart --include-channel-update --include-config-recovery --include-mesh

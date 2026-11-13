@@ -1,0 +1,16 @@
+dist/
+**/.state/
+.pqc-build/
+.pqc-local/
+.chat-deps/
+.chat-sessions/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+*.key
+*.pem
+*.crt
+*.sqlite*
+*.db
+*.db-*
