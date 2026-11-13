@@ -1,0 +1,27 @@
+FROM qkdn-simulation:local
+
+USER root
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        docker.io \
+        docker-compose-v2 \
+        python3-pip \
+        python3-venv \
+        curl \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bootstrap pip into the custom Python installation.
+RUN curl -fsSL https://bootstrap.pypa.io/get-pip.py \
+    -o /tmp/get-pip.py && \
+    /opt/python/bin/python3 /tmp/get-pip.py && \
+    rm /tmp/get-pip.py
+
+# Install chat encryption dependency.
+RUN /opt/python/bin/python3 -m pip install --no-cache-dir \
+    "cryptography==46.0.3"
+
+WORKDIR /workspace
+
+ENTRYPOINT ["/opt/python/bin/python3"]
