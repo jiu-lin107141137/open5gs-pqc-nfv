@@ -18,6 +18,7 @@
  */
 
 #include "ogs-sbi.h"
+#include "tls-profile.h"
 
 #include "curl/curl.h"
 
@@ -394,7 +395,7 @@ static void pqc_tls_info_callback(const SSL *ssl, int where, int ret)
 
     group = SSL_get0_group_name(ssl);
 
-    ogs_info("[PQC-TLS] Handshake completed: "
+    ogs_info("[SBI-TLS] Handshake completed: "
              "TLS=%s, Group=%s, Cipher=%s",
              SSL_get_version(ssl),
              group ? group : "unknown",
@@ -406,19 +407,27 @@ static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userdata)
 {
     SSL_CTX *ctx = (SSL_CTX *)sslctx;
     ogs_sbi_client_t *client = userdata;
+    const char *groups, *signatures;
 
     ogs_assert(ctx);
     ogs_assert(client);
 
-    if (SSL_CTX_set1_groups_list(
-            ctx, "X25519MLKEM768") != 1) {
-        ogs_error("Failed to configure PQC TLS group: %s",
+    if (!ogs_tls_profile(&groups, &signatures)) {
+        ogs_error("Invalid OGS_TLS_PROFILE: expected pqc or classical");
+        return CURLE_SSL_CONNECT_ERROR;
+    }
+    if (SSL_CTX_set_ciphersuites(ctx, "TLS_AES_256_GCM_SHA384") != 1) {
+        ogs_error("Failed to configure TLS 1.3 cipher suite");
+        return CURLE_SSL_CONNECT_ERROR;
+    }
+    if (SSL_CTX_set1_groups_list(ctx, groups) != 1) {
+        ogs_error("Failed to configure TLS group: %s",
                   ERR_error_string(ERR_get_error(), NULL));
         return CURLE_SSL_CONNECT_ERROR;
     }
 
-    if (SSL_CTX_set1_sigalgs_list(ctx, "mldsa65") != 1) {
-        ogs_error("Failed to configure ML-DSA-65 TLS signatures: %s", 
+    if (SSL_CTX_set1_sigalgs_list(ctx, signatures) != 1) {
+        ogs_error("Failed to configure TLS signatures: %s",
 		  ERR_error_string(ERR_get_error(), NULL));
 	return CURLE_SSL_CONNECT_ERROR;
     }

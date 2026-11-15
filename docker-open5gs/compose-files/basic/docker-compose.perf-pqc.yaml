@@ -1,0 +1,28 @@
+services:
+  nrf:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  amf:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  smf:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  ausf:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  udm:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  udr:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  pcf:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  nssf:
+    environment:
+      OGS_TLS_PROFILE: pqc
+  bsf:
+    environment:
+      OGS_TLS_PROFILE: pqc

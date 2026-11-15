@@ -1,0 +1,46 @@
+services:
+  nrf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  amf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  smf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  ausf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  udm:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  udr:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  pcf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  nssf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro
+  bsf:
+    environment:
+      OGS_TLS_PROFILE: classical
+    volumes:
+      - ${RSA_CERT_DIR:?Set RSA_CERT_DIR}:/etc/open5gs/tls:ro

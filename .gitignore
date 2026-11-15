@@ -30,3 +30,6 @@ __pycache__/
 *.log
 *.swp
 .DS_Store
+
+# Classical baseline test PKI
+rsa-certs/

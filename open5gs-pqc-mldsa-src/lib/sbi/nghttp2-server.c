@@ -18,6 +18,7 @@
  */
 
 #include "ogs-sbi.h"
+#include "tls-profile.h"
 #include "yuarel.h"
 
 #include <netinet/tcp.h>
@@ -204,10 +205,15 @@ static SSL_CTX *create_ssl_ctx(
 {
     SSL_CTX *ssl_ctx;
     uint64_t ssl_opts;
+    const char *groups, *signatures;
 
     ogs_assert(key_file);
     ogs_assert(cert_file);
 
+    if (!ogs_tls_profile(&groups, &signatures)) {
+        ogs_error("Invalid OGS_TLS_PROFILE: expected pqc or classical");
+        return NULL;
+    }
     ssl_ctx = SSL_CTX_new(TLS_server_method());
     if (!ssl_ctx) {
         ogs_error("Could not create SSL/TLS context: %s", ERR_error_string(ERR_get_error(), NULL));
@@ -245,14 +251,19 @@ static SSL_CTX *create_ssl_ctx(
 
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
    // if (SSL_CTX_set1_curves_list(ssl_ctx, "P-256") != 1) {
-    if (SSL_CTX_set1_groups_list(ssl_ctx, "X25519MLKEM768") != 1) {
-	ogs_error("Failed to configure PQC TLS group:: %s", ERR_error_string(ERR_get_error(), NULL));
+    if (SSL_CTX_set_ciphersuites(ssl_ctx, "TLS_AES_256_GCM_SHA384") != 1) {
+        ogs_error("Failed to configure TLS 1.3 cipher suite");
+        SSL_CTX_free(ssl_ctx);
+        return NULL;
+    }
+    if (SSL_CTX_set1_groups_list(ssl_ctx, groups) != 1) {
+	ogs_error("Failed to configure TLS group: %s", ERR_error_string(ERR_get_error(), NULL));
         return NULL;
     }
 
-    /* Restrict TLS handshake signatures to ML-DSA-65 */
-    if (SSL_CTX_set1_sigalgs_list(ssl_ctx, "mldsa65") != 1) {
-        ogs_error("Failed to configure ML-DSA-65 TLS signatures: %s",
+    /* Both peers use the selected experimental profile. */
+    if (SSL_CTX_set1_sigalgs_list(ssl_ctx, signatures) != 1) {
+        ogs_error("Failed to configure TLS signatures: %s",
                   ERR_error_string(ERR_get_error(), NULL));
         return NULL;
     }

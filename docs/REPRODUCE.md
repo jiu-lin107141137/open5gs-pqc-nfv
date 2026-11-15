@@ -752,7 +752,7 @@ Run:
 "${COMPOSE[@]}" logs \
     nrf amf smf ausf udm udr pcf nssf bsf \
     2>&1 | grep -Ei \
-    'PQC-TLS|TLSv1.3|X25519MLKEM768|mldsa65|handshake'
+    'SBI-TLS|PQC-TLS|TLSv1.3|X25519MLKEM768|mldsa65|handshake'
 ```
 
 Expected successful handshake properties:
