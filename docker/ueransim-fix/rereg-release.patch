@@ -1,0 +1,114 @@
+diff --git a/src/ue/nas/mm/base.cpp b/src/ue/nas/mm/base.cpp
+index 87c32a1..69661ca 100644
+--- a/src/ue/nas/mm/base.cpp
++++ b/src/ue/nas/mm/base.cpp
+@@ -86,6 +86,10 @@ void NasMm::triggerMmCycle()
+ 
+ void NasMm::performMmCycle()
+ {
++    if (m_deregReleaseGate.reportTimeout())
++        m_logger->err("[REREG-GATE] No RRC release within 5s; re-registration remains blocked. "
++                      "Mark this cycle failed and inspect RRC/core logs.");
++
+     /* Do nothing in case of MM-NULL */
+     if (m_mmState == EMmState::MM_NULL)
+         return;
+diff --git a/src/ue/nas/mm/dereg-release-gate.hpp b/src/ue/nas/mm/dereg-release-gate.hpp
+new file mode 100644
+index 0000000..1d80160
+--- /dev/null
++++ b/src/ue/nas/mm/dereg-release-gate.hpp
+@@ -0,0 +1,25 @@
++// Local experiment patch: synchronize normal deregistration with RRC release.
++#pragma once
++#include <chrono>
++namespace nr::ue {
++class DeregReleaseGate {
++    using Clock = std::chrono::steady_clock;
++    bool m_waiting{};
++    bool m_reported{};
++    Clock::time_point m_started{};
++public:
++    void accepted(bool normal, bool connected, Clock::time_point now = Clock::now()) {
++        m_waiting = normal && connected;
++        m_reported = false;
++        m_started = now;
++    }
++    void released() { m_waiting = false; }
++    bool waiting() const { return m_waiting; }
++    bool reportTimeout(Clock::time_point now = Clock::now()) {
++        if (!m_waiting || m_reported || now - m_started < std::chrono::seconds(5))
++            return false;
++        m_reported = true;
++        return true;
++    }
++};
++}
+diff --git a/src/ue/nas/mm/dereg.cpp b/src/ue/nas/mm/dereg.cpp
+index a9e0390..3c0e4a4 100644
+--- a/src/ue/nas/mm/dereg.cpp
++++ b/src/ue/nas/mm/dereg.cpp
+@@ -127,6 +127,13 @@ void NasMm::receiveDeregistrationAccept(const nas::DeRegistrationAcceptUeOrigina
+         return;
+     }
+ 
++    // The previous RRC connection may still be awaiting release. Do not let
++    // automatic registration race that release indication in the NAS queue.
++    m_deregReleaseGate.accepted(m_lastDeregCause == EDeregCause::NORMAL,
++                               m_cmState == ECmState::CM_CONNECTED);
++    if (m_deregReleaseGate.waiting())
++        m_logger->debug("[REREG-GATE] Waiting for old RRC release before re-registration");
++
+     m_timers->t3521.stop();
+     m_timers->t3519.stop();
+ 
+diff --git a/src/ue/nas/mm/mm.hpp b/src/ue/nas/mm/mm.hpp
+index a1de095..7a3879c 100644
+--- a/src/ue/nas/mm/mm.hpp
++++ b/src/ue/nas/mm/mm.hpp
+@@ -7,6 +7,7 @@
+ //
+ 
+ #pragma once
++#include "dereg-release-gate.hpp"
+ 
+ #include <lib/crypt/milenage.hpp>
+ #include <lib/nas/nas.hpp>
+@@ -43,6 +44,8 @@ class NasMm
+     EMmState m_mmState;
+     EMmSubState m_mmSubState;
+ 
++    DeregReleaseGate m_deregReleaseGate{};
++
+     // Procedure management
+     ProcControl m_procCtl;
+     // Most recent registration request
+diff --git a/src/ue/nas/mm/radio.cpp b/src/ue/nas/mm/radio.cpp
+index 6cf9b8b..1f366b0 100644
+--- a/src/ue/nas/mm/radio.cpp
++++ b/src/ue/nas/mm/radio.cpp
+@@ -210,6 +210,9 @@ void NasMm::handleRrcConnectionSetup()
+ 
+ void NasMm::handleRrcConnectionRelease()
+ {
++    if (m_deregReleaseGate.waiting())
++        m_logger->debug("[REREG-GATE] Old RRC release handled; re-registration unblocked");
++    m_deregReleaseGate.released();
+     // TODO
+     switchCmState(ECmState::CM_IDLE);
+ }
+diff --git a/src/ue/nas/mm/register.cpp b/src/ue/nas/mm/register.cpp
+index 4176805..dc29c66 100644
+--- a/src/ue/nas/mm/register.cpp
++++ b/src/ue/nas/mm/register.cpp
+@@ -17,6 +17,10 @@ namespace nr::ue
+ 
+ EProcRc NasMm::sendInitialRegistration(EInitialRegCause regCause)
+ {
++    // Leave the request pending; RRC release triggers the next MM cycle.
++    if (m_deregReleaseGate.waiting())
++        return EProcRc::STAY;
++
+     if (m_rmState != ERmState::RM_DEREGISTERED)
+     {
+         m_logger->warn("Registration could not be triggered. UE is not in RM-DEREGISTERED state.");

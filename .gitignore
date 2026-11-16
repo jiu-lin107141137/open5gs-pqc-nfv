@@ -33,3 +33,6 @@ __pycache__/
 
 # Classical baseline test PKI
 rsa-certs/
+
+# Generated per-run validation directories (retain tracked reference files)
+/validation-results/*/

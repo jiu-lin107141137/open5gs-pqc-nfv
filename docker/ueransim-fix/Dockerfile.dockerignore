@@ -1,0 +1,7 @@
+**
+!docker/
+!docker/ueransim-fix/
+!docker/ueransim-fix/rereg-release.patch
+!tests/
+!tests/ueransim/
+!tests/ueransim/release-gate-test.cpp
