@@ -39,8 +39,8 @@ class VariantTests(unittest.TestCase):
         self.assertFalse(rle.variant_allowed('ctrl-off', True))
         self.assertTrue(rle.variant_allowed('ctrl-off', False))
         root = Path('/r')
-        self.assertEqual(rle.variant_root(root, 'standard'), root)
-        self.assertEqual(rle.variant_root(root, 'ctrl-on'), root / 'sctpctrl-ctrl-on')
+        self.assertEqual(rle.variant_root(root, 'standard'), root / 'uev2')
+        self.assertEqual(rle.variant_root(root, 'ctrl-on'), root / 'uev2' / 'sctpctrl-ctrl-on')
         self.assertEqual(rle.GNB_VARIANTS['ctrl-on']['series'], 'primary')
         self.assertEqual(rle.GNB_BUILD['ctrl-on']['env'], 'UERANSIM_SCTP_NODELAY=1')
 

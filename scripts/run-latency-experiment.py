@@ -46,8 +46,13 @@ import subprocess  # noqa: E402
 
 # tracked copy (sha256 52216bb3...), identical to the file used since 2026-11-17
 DEFAULT_UE_CONFIG = ROOT / 'docker-open5gs/configs/vmb/ue-vmb-imsi-001011234567891.yaml'
-UE_IMAGE = 'ueransim-ue:v3.2.7-rereg-fix'
-UE_IMAGE_ID = 'sha256:fa624e3f0638ebf62dca5f23efb6bf0e8770a201fe52a523475705a311e98363'
+# UE image v2 (2026-11-19): rereg-release.patch + startup-plmn-guard.patch
+# (docker/ueransim-fix/Dockerfile.v2).  Results live under <results-root>/uev2/.
+UE_IMAGE = 'ueransim-ue:v3.2.7-rereg-startup-fix'
+UE_IMAGE_ID = 'sha256:4b5bbebe44e6f0e2d9fb0f4e643ac7cdf02a5594ec776bdcc02afb5b292ef1b2'
+UE_SERIES = 'uev2'
+# previous image (v1, rereg-release.patch only); still checked so it never runs alongside
+UE_IMAGES_ALL = [UE_IMAGE, 'ueransim-ue:v3.2.7-rereg-fix']
 GNB_IMAGE_ID = 'sha256:a96247879c3e16b49ef1c02177298bf81fa5e987c075ca4599e9e631df87651d'
 # SCTP control experiment (trial only): same source build, NODELAY toggled by env
 GNB_CTRL_IMAGE_ID = 'sha256:d194a0e4339006c7b2f15a6b7a6474fa3ff6bf558d49e402192255b9f6486a63'
@@ -82,8 +87,9 @@ def variant_allowed(variant: str, formal: bool) -> bool:
 
 
 def variant_root(root: Path, variant: str) -> Path:
-    # existing layout kept: standard results at <root>/, others under <root>/sctpctrl-<variant>/
-    return root if variant == 'standard' else root / f'sctpctrl-{variant}'
+    # <root>/<UE_SERIES>/ then (kept layout) standard at top, others under sctpctrl-<variant>/
+    base = root / UE_SERIES
+    return base if variant == 'standard' else base / f'sctpctrl-{variant}'
 
 
 def rep_dir(root: Path, mode, profile, ues, rep) -> Path:
@@ -102,8 +108,7 @@ def completed(d: Path) -> list[Path]:
 
 
 def list_runs(root: Path):
-    for s in sorted([*root.glob('*/*/ue*/rep*/*/status.json'),
-                     *root.glob('sctpctrl-*/*/*/ue*/rep*/*/status.json')]):
+    for s in sorted(root.rglob('status.json')):
         st = json.loads(s.read_text())
         v = s.parent / 'vma.json'
         vma = '-' if not v.exists() else ('vma_ok' if json.loads(v.read_text()).get('vma_ok') else 'VMA_NOT_OK')
@@ -135,8 +140,10 @@ def preflight(a) -> list[str]:
                    if n in {v['container'] for v in GNB_VARIANTS.values()}]
     if gnb_running:
         errs.append(f'gNB containers already running (stop first): {gnb_running}')
-    running = rt.run('docker', 'ps', '--filter', f'ancestor={UE_IMAGE}', '--format',
-                     '{{.Names}}', check=False).split()
+    running = []
+    for img in UE_IMAGES_ALL:
+        running += rt.run('docker', 'ps', '--filter', f'ancestor={img}', '--format',
+                          '{{.Names}}', check=False).split()
     if running:
         errs.append(f'UE containers already running (stop them first, same IMSIs): {running}')
     if not any(x.startswith(a.ue_bridge_ip + '/') for x in rt.iface_ipv4(a.ue_bridge)):

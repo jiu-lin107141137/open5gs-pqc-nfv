@@ -1,0 +1,18 @@
+diff --git a/src/ue/rrc/task.cpp b/src/ue/rrc/task.cpp
+index fc14a94..d001b40 100644
+--- a/src/ue/rrc/task.cpp
++++ b/src/ue/rrc/task.cpp
+@@ -34,6 +34,13 @@ UeRrcTask::UeRrcTask(TaskBase *base) : m_base{base}, m_timers{}
+ 
+ void UeRrcTask::onStart()
+ {
++    // Local experiment patch: measure the cell-selection start-up guards (wait up to
++    // 4 s for PLMN selection) from the moment this UE actually starts.  With
++    // `nr-ue -n N -t ms` all UEs are constructed at process start but started one by
++    // one, so a constructor timestamp expired the guard for UEs started > 4 s later,
++    // letting RRC camp on an ACCEPTABLE cell before NAS selected the PLMN.
++    m_startedTime = utils::CurrentTimeMillis();
++
+     triggerCycle();
+ 
+     setTimer(TIMER_ID_MACHINE_CYCLE, TIMER_PERIOD_MACHINE_CYCLE);

@@ -1,0 +1,8 @@
+**
+!docker/
+!docker/ueransim-fix/
+!docker/ueransim-fix/rereg-release.patch
+!docker/ueransim-fix/startup-plmn-guard.patch
+!tests/
+!tests/ueransim/
+!tests/ueransim/release-gate-test.cpp

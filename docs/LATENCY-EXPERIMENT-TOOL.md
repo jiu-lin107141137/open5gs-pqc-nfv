@@ -173,3 +173,11 @@ T3510／T3511／T3580 = retry；T3521 = dereg 重送；T3502／T3346 = failure b
   9844→9858 MB；封包 62058/62058；VM A post-check 2970 次 Session 配對歸零；每場約 27 MB。
 - UE 開機競態（ACCEPTABLE cell → LIMITED-SERVICE）在 4 次 100 UE 執行中出現 3 次（各 1 台：898、944、896），
   NODELAY 開關皆有；依決定照實記錄（flags: load_deviation）。
+
+## 18. UE 映像 v2（2026-11-19）
+- 修正 `-n/-t` 開機競態：`docs/UERANSIM-STARTUP-PLMN-GUARD-FIX.md`。新映像 `ueransim-ue:v3.2.7-rereg-startup-fix`
+  （sha256:4b5bbebe…，`docker/ueransim-fix/Dockerfile.v2`）。
+- 工具預設改用 v2；結果寫入 `validation-results/latency/uev2/`；preflight 同時檢查 v1／v2 UE 容器不得在執行。
+- metadata `images.ue.patches` 記錄套用的修補。
+- 驗證：6 次 100 UE＋2 次 10 UE 全自動試跑，全部 100/100（或 10/10）註冊、0 台 LIMITED-SERVICE。
+- 正式 66 場須以 v2 重新產生順序檔（舊的 formal-ctrl-on-full.json 內容相同但結果樹不同，可直接沿用）。

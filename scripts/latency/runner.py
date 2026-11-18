@@ -387,7 +387,11 @@ class Runner:
                     'dirty': bool(git('status', '--porcelain')),
                     'status_porcelain': git('status', '--porcelain')},
             'tool_sha256': {p.name: sha256(p) for p in sorted(Path(__file__).parent.glob('*.py'))},
-            'images': {'ue': {'ref': c['ue_image'], 'id': img(c['ue_image'])},
+            'images': {'ue': {'ref': c['ue_image'], 'id': img(c['ue_image']),
+                              'patches': ['docker/ueransim-fix/rereg-release.patch',
+                                          'docker/ueransim-fix/startup-plmn-guard.patch']
+                              if 'startup' in c['ue_image'] else
+                              ['docker/ueransim-fix/rereg-release.patch']},
                        'gnb': {'ref': rt.inspect(c['gnb_container'])['Config']['Image'],
                                'id': rt.inspect(c['gnb_container'])['Image']}},
             'configs_sha256': {'ue': sha256(Path(c['ue_config'])),
