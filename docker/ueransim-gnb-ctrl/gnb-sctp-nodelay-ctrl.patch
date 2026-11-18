@@ -1,0 +1,38 @@
+diff --git a/src/lib/sctp/client.cpp b/src/lib/sctp/client.cpp
+index 09534a4..ac993d4 100644
+--- a/src/lib/sctp/client.cpp
++++ b/src/lib/sctp/client.cpp
+@@ -9,6 +9,13 @@
+ #include "client.hpp"
+ #include "internal.hpp"
+ 
++#include <cstdlib>
++#include <iostream>
++#include <stdexcept>
++#include <string>
++#include <netinet/sctp.h>
++#include <sys/socket.h>
++
+ sctp::SctpClient::SctpClient(PayloadProtocolId ppid, const std::string &address) : sd(0), ppid(ppid)
+ {
+     try
+@@ -16,6 +23,19 @@ sctp::SctpClient::SctpClient(PayloadProtocolId ppid, const std::string &address)
+         sd = CreateSocket(address);
+         SetInitOptions(sd, 10, 10, 10, 10 * 1000);
+         SetEventOptions(sd);
++        // Local control-experiment switch (default unchanged): UERANSIM_SCTP_NODELAY=1
++        const char *nd = std::getenv("UERANSIM_SCTP_NODELAY");
++        if (nd != nullptr && std::string(nd) == "1")
++        {
++            int one = 1;
++            if (setsockopt(sd, IPPROTO_SCTP, SCTP_NODELAY, &one, sizeof(one)) < 0)
++                throw std::runtime_error("SCTP_NODELAY option failed");
++            std::cerr << "[SCTP-CTRL] SCTP_NODELAY=1 (control experiment)" << std::endl;
++        }
++        else
++        {
++            std::cerr << "[SCTP-CTRL] SCTP_NODELAY not set (UERANSIM default)" << std::endl;
++        }
+     }
+     catch (const std::exception &e)
+     {

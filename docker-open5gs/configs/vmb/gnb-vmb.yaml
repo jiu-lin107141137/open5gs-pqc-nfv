@@ -1,0 +1,16 @@
+# VM B gNB (docker --network host). Draft, not yet run.
+mcc: '001'
+mnc: '01'
+nci: '0x000000010'
+idLength: 32
+tac: 1
+linkIp: 192.168.83.130   # RLS listen (UDP 4997) for UE containers
+ngapIp: 192.168.83.130   # SCTP source toward AMF
+gtpIp: 192.168.83.130    # GTP-U bind + address sent to core (UPF -> gNB)
+amfConfigs:
+  - address: 192.168.83.133   # VM A published SCTP 38412
+    port: 38412
+slices:
+  - sst: 1
+    sd: 1          # = 0x000001
+ignoreStreamIds: true

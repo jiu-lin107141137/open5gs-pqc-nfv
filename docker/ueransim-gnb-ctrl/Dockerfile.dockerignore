@@ -1,0 +1,4 @@
+**
+!docker/
+!docker/ueransim-gnb-ctrl/
+!docker/ueransim-gnb-ctrl/gnb-sctp-nodelay-ctrl.patch
