@@ -66,6 +66,8 @@ class Runner:
         self.ue_container = f'lat-ue-{cfg["run_id"]}'
         self.cli = None
         self.start_info = {}
+        self.t0_wall = None
+        self.end_wall = None
 
     # ------------------------------------------------------------ helpers
     def write_status(self, **kw):
@@ -311,6 +313,8 @@ class Runner:
             if self.cli is not None:
                 self.cli.close()
             self.teardown(trackers)
+            self.end_wall = time.time()        # cleanup complete
+            self.t0_wall = t0_wall
             j = rt.journal_anomalies(start_wall)
             if j and final == 'COMPLETED':
                 final, reason = 'ENV_ANOMALY', 'journal: ' + j[0]
@@ -376,7 +380,8 @@ class Runner:
             'max_trigger_lateness_s': c['max_trigger_lateness'],
             'schedule_gate': {'metric': 'UE-log Starting de-registration minus planned, p99, '
                                         'all executed triggers', 'threshold_ms': c['gate_p99_ms'],
-                                        'note': 'decided 2026-11-18; fixed before formal runs'},
+                                        'note': 'decided 2026-11-18: 50 ms fixed; failing gate is '
+                                                'recorded and flagged, run stays valid'},
             'nas_timer_classes': core.TIMER_CLASS,
             'git': {'commit': git('rev-parse', 'HEAD'),
                     'dirty': bool(git('status', '--porcelain')),
@@ -455,6 +460,9 @@ class Runner:
         meta['anomalies'] = self.anomalies
         meta['ue_container'] = self.ue_container
         meta['ue_start'] = self.start_info
+        meta['cleanup_done_utc'] = iso(self.end_wall) if self.end_wall else None
+        if c.get('vma_prepare') is not None:
+            meta['vma_prepare'] = c['vma_prepare']
         (self.dir / 'metadata.json').write_text(json.dumps(meta, indent=2, default=str))
         self.write_status(status=final, reason=reason)
         if os.geteuid() == 0 and os.environ.get('SUDO_UID'):

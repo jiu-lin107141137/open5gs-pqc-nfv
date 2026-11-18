@@ -38,6 +38,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from latency import core, runtime as rt  # noqa: E402
 from latency.runner import Runner  # noqa: E402
+from latency import matrix as mx  # noqa: E402
+from latency.vma import VmaGate, GateError  # noqa: E402
+import copy  # noqa: E402
+import pwd  # noqa: E402
+import subprocess  # noqa: E402
 
 # tracked copy (sha256 52216bb3...), identical to the file used since 2026-11-17
 DEFAULT_UE_CONFIG = ROOT / 'docker-open5gs/configs/vmb/ue-vmb-imsi-001011234567891.yaml'
@@ -100,7 +105,9 @@ def list_runs(root: Path):
     for s in sorted([*root.glob('*/*/ue*/rep*/*/status.json'),
                      *root.glob('sctpctrl-*/*/*/ue*/rep*/*/status.json')]):
         st = json.loads(s.read_text())
-        print(f'{st.get("status", "?"):13s} {s.parent.relative_to(root)}  {st.get("reason", "")[:80]}')
+        v = s.parent / 'vma.json'
+        vma = '-' if not v.exists() else ('vma_ok' if json.loads(v.read_text()).get('vma_ok') else 'VMA_NOT_OK')
+        print(f'{st.get("status", "?"):13s} {vma:10s} {s.parent.relative_to(root)}  {st.get("reason", "")[:70]}')
 
 
 def preflight(a) -> list[str]:
@@ -124,6 +131,10 @@ def preflight(a) -> list[str]:
             errs.append('gNB container is not host network')
     except RuntimeError:
         errs.append(f'gNB container {a.gnb_container} not found')
+    gnb_running = [n for n in rt.run('docker', 'ps', '--format', '{{.Names}}', check=False).split()
+                   if n in {v['container'] for v in GNB_VARIANTS.values()}]
+    if gnb_running:
+        errs.append(f'gNB containers already running (stop first): {gnb_running}')
     running = rt.run('docker', 'ps', '--filter', f'ancestor={UE_IMAGE}', '--format',
                      '{{.Names}}', check=False).split()
     if running:
@@ -149,6 +160,126 @@ def preflight(a) -> list[str]:
         if dirty and not a.allow_dirty:
             errs.append('git worktree dirty; commit the tool or pass --allow-dirty (recorded)')
     return errs
+
+
+def build_cfg(a, mode, profile, ues, rep, run_id) -> dict:
+    return {
+        'run_id': run_id, 'mode': mode, 'repeat': rep, 'profile': profile,
+        'ues': ues, 'duration': a.duration, 'interval': a.interval,
+        'base_imsi': a.base_imsi, 'ue_config': str(Path(a.ue_config).resolve()),
+        'ue_image': UE_IMAGE, 'gnb_container': a.gnb_container,
+        'ue_network': a.ue_network, 'ue_bridge': a.ue_bridge,
+        'ue_bridge_ip': a.ue_bridge_ip, 'iface': a.iface, 'vmb_ip': a.vmb_ip,
+        'core_ip': a.core_ip, 'pcap': not a.no_pcap,
+        'max_trigger_lateness': a.max_trigger_lateness, 'gate_p99_ms': a.gate_p99_ms,
+        'timeouts': dict(core.DEFAULT_TIMEOUTS), 'ng_setup_timeout': 20.0,
+        'switch_off_wait': 15.0, 'repo_root': str(ROOT),
+        'gnb_variant': a.gnb_variant, 'gnb_marker': GNB_VARIANTS[a.gnb_variant]['marker'],
+        'gnb_series': GNB_VARIANTS[a.gnb_variant]['series'],
+        'gnb_build': GNB_BUILD[a.gnb_variant],
+    }
+
+
+def user_home() -> Path:
+    return Path(pwd.getpwnam(os.environ.get('SUDO_USER') or pwd.getpwuid(os.getuid()).pw_name).pw_dir)
+
+
+def make_gate(a, log_path=None) -> VmaGate:
+    if not a.vma_user:
+        raise SystemExit('--vma-user is required for VM A gate operations')
+    return VmaGate(a.core_ip, a.vma_user, a.vma_key, a.vma_known_hosts, log_path)
+
+
+def pin_hostkey(a) -> int:
+    """Fetch VM A ed25519 host key, compare with the fingerprint VM A reported, pin it."""
+    out = subprocess.run(['ssh-keyscan', '-t', 'ed25519', a.core_ip], capture_output=True,
+                         text=True, timeout=15).stdout
+    lines = [l for l in out.splitlines() if l and not l.startswith('#')]
+    if len(lines) != 1:
+        print('ssh-keyscan returned', len(lines), 'keys; refusing')
+        return 1
+    fp = subprocess.run(['ssh-keygen', '-lf', '-'], input=lines[0] + '\n', capture_output=True,
+                        text=True).stdout.split()
+    got = fp[1] if len(fp) > 1 else ''
+    print(f'VM A host key fingerprint (scanned): {got}')
+    if got != a.vma_pin_hostkey:
+        print(f'MISMATCH with reported {a.vma_pin_hostkey}; not pinned')
+        return 1
+    Path(a.vma_known_hosts).write_text(lines[0] + '\n')
+    print(f'pinned to {a.vma_known_hosts}')
+    return 0
+
+
+def gate_selftest(a) -> int:
+    """Acceptance: status must work; non-interface commands must be refused (exit 2)."""
+    log = Path(a.results_root) / 'vma-selftest' / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S') + '.jsonl')
+    log.parent.mkdir(parents=True, exist_ok=True)
+    g = make_gate(a, log)
+    ok = True
+    try:
+        st = g.status()
+        print('status OK:', json.dumps(st)[:300])
+    except GateError as e:
+        print('status FAILED:', e)
+        ok = False
+    for bad in ('ls', 'status; id', 'bash', 'prepare classical BAD_ID!', 'prepare tls13 run-abcdef',
+                'post-check run-abcdef 2026 x 1', 'status && id'):
+        rec = g.raw(bad, 30)
+        good = rec['exit'] == 2
+        ok &= good
+        print(f'{"OK  " if good else "FAIL"} refused {bad!r}: exit {rec["exit"]}')
+    print('selftest', 'PASSED' if ok else 'FAILED', '-> log', log)
+    return 0 if ok else 1
+
+
+def run_matrix_cmd(a, root: Path) -> int:
+    plan = mx.load_plan(Path(a.matrix))
+    a.duration, a.interval, a.gnb_variant = plan['duration_s'], plan['interval_s'], plan['gnb_variant']
+    a.formal = plan['mode'] == 'formal'
+    a.gnb_container = GNB_VARIANTS[a.gnb_variant]['container']
+    mode = plan['mode']
+    mlog = root / 'matrix-logs' / (Path(a.matrix).stem + '-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+    mlog.mkdir(parents=True, exist_ok=True)
+    (mlog / 'plan.json').write_text(json.dumps(plan, indent=2))
+    gate = make_gate(a, mlog / 'vma-calls.jsonl')
+
+    def log(msg):
+        line = f'{rt.utc_iso(datetime.datetime.now().timestamp())} {msg}'
+        print(line, flush=True)
+        with open(mlog / 'matrix.log', 'a') as f:
+            f.write(line + '\n')
+
+    def rep_dir_fn(e):
+        return rep_dir(variant_root(root, plan['gnb_variant']), mode, e['profile'], e['ues'], e['rep'])
+
+    def preflight_fn(e):
+        b = copy.copy(a)
+        b.profile, b.ues = e['profile'], e['ues']
+        return preflight(b)
+
+    def run_fn(e, run_id, prep):
+        b = copy.copy(a)
+        b.profile, b.ues = e['profile'], e['ues']
+        cfg = build_cfg(b, mode, e['profile'], e['ues'], e['rep'], run_id)
+        cfg['vma_prepare'] = prep
+        d = rep_dir_fn(e) / run_id
+        r = Runner(cfg, d)
+        status = r.execute()
+        pdu = sum('PDU Session establishment is successful' in l
+                  for l in open(d / 'ue.log', errors='replace')) if (d / 'ue.log').exists() else 0
+        return {'status': status, 'run_dir': str(d),
+                't0_utc': rt.utc_iso(r.t0_wall) if r.t0_wall else rt.utc_iso(r.end_wall),
+                'end_utc': rt.utc_iso(r.end_wall), 'pdu_ok_count': pdu}
+
+    log(f'matrix {a.matrix} sha256 {plan["sha256"][:12]} entries {len(plan["entries"])} '
+        f'mode {mode} gnb {plan["gnb_variant"]}')
+    res = mx.run_matrix(plan, gate, rep_dir_fn, run_fn, preflight_fn, log, a.max_runs)
+    (mlog / 'result.json').write_text(json.dumps(res, indent=2, default=str))
+    if os.environ.get('SUDO_UID'):
+        for p in [mlog.parent, mlog, *mlog.iterdir()]:
+            os.chown(p, int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
+    log(f'matrix stopped={res["stopped"]} completed_now={len(res["results"])} -> {mlog}')
+    return 0 if res['stopped'] in (None, 'max_runs') else 1
 
 
 def main():
@@ -186,18 +317,56 @@ def main():
                     help='candidate schedule gate (reported, not enforced mid-run)')
     ap.add_argument('--results-root', default=str(ROOT / 'validation-results/latency'))
     ap.add_argument('--list', action='store_true')
+    g = ap.add_argument_group('matrix / VM A gate (docs/VMA-GATE-INTERFACE.md)')
+    g.add_argument('--make-plan', metavar='OUT.json', help='write an ordered matrix plan and exit')
+    g.add_argument('--ues-list', default='1,10,20,30,40,50,60,70,80,90,100')
+    g.add_argument('--matrix', metavar='PLAN.json', help='run a plan with the VM A gate')
+    g.add_argument('--max-runs', type=int, default=None, help='stop after this many runs')
+    g.add_argument('--vma-user', default=None, help='VM A account running the gate')
+    g.add_argument('--vma-key', default=None, help='default ~/.ssh/vmb_to_vma_latency')
+    g.add_argument('--vma-known-hosts', default=None, help='default ~/.ssh/known_hosts_vma_gate')
+    g.add_argument('--vma-pin-hostkey', metavar='SHA256:...', help='scan+compare+pin VM A host key')
+    g.add_argument('--vma-selftest', action='store_true', help='acceptance test of the gate')
     a = ap.parse_args()
     root = Path(a.results_root)
+    home = user_home()
+    a.vma_key = a.vma_key or str(home / '.ssh/vmb_to_vma_latency')
+    a.vma_known_hosts = a.vma_known_hosts or str(home / '.ssh/known_hosts_vma_gate')
+    if a.gnb_container is None:
+        a.gnb_container = GNB_VARIANTS[a.gnb_variant]['container']
     if a.list:
         list_runs(root)
         return 0
+    if a.make_plan:
+        ues = [int(x) for x in a.ues_list.split(',')]
+        if any(not 1 <= n <= 100 for n in ues):
+            ap.error('--ues-list values must be 1..100')
+        if a.formal and a.duration != 300:
+            ap.error('formal plan requires --duration 300')
+        if not variant_allowed(a.gnb_variant, a.formal):
+            ap.error(f'gNB variant {a.gnb_variant} not allowed in formal mode')
+        plan = mx.make_plan(ues, a.repeats, a.duration, a.interval, a.gnb_variant,
+                            'formal' if a.formal else 'trial')
+        Path(a.make_plan).write_text(json.dumps(plan, indent=2))
+        print(f'plan: {len(plan["entries"])} runs, sha256 {plan["sha256"][:12]} -> {a.make_plan}')
+        for e in plan['entries'][:8]:
+            print(f'  {e["idx"]:3d} {e["profile"]:9s} N={e["ues"]:3d} rep{e["rep"]}')
+        if len(plan['entries']) > 8:
+            print('  ...')
+        return 0
+    if a.vma_pin_hostkey:
+        return pin_hostkey(a)
+    if a.vma_selftest:
+        return gate_selftest(a)
+    if a.matrix:
+        if os.geteuid() != 0:
+            ap.error('run with sudo')
+        return run_matrix_cmd(a, root)
     if not a.profile or not a.ues:
         ap.error('--profile and --ues are required')
     if not 1 <= a.ues <= 100:
         ap.error('--ues must be 1..100')
     mode = 'formal' if a.formal else 'trial'
-    if a.gnb_container is None:
-        a.gnb_container = GNB_VARIANTS[a.gnb_variant]['container']
 
     errs = preflight(a)
     if errs:
@@ -227,21 +396,7 @@ def main():
         ts = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
         tag = '' if a.gnb_variant == 'standard' else f'-{a.gnb_variant}'
         run_id = f'{mode}-{a.profile}{tag}-ue{a.ues:03d}-r{rep}-{ts}'
-        cfg = {
-            'run_id': run_id, 'mode': mode, 'repeat': rep, 'profile': a.profile,
-            'ues': a.ues, 'duration': a.duration, 'interval': a.interval,
-            'base_imsi': a.base_imsi, 'ue_config': str(Path(a.ue_config).resolve()),
-            'ue_image': UE_IMAGE, 'gnb_container': a.gnb_container,
-            'ue_network': a.ue_network, 'ue_bridge': a.ue_bridge,
-            'ue_bridge_ip': a.ue_bridge_ip, 'iface': a.iface, 'vmb_ip': a.vmb_ip,
-            'core_ip': a.core_ip, 'pcap': not a.no_pcap,
-            'max_trigger_lateness': a.max_trigger_lateness, 'gate_p99_ms': a.gate_p99_ms,
-            'timeouts': dict(core.DEFAULT_TIMEOUTS), 'ng_setup_timeout': 20.0,
-            'switch_off_wait': 15.0, 'repo_root': str(ROOT),
-            'gnb_variant': a.gnb_variant, 'gnb_marker': GNB_VARIANTS[a.gnb_variant]['marker'],
-            'gnb_series': GNB_VARIANTS[a.gnb_variant]['series'],
-            'gnb_build': GNB_BUILD[a.gnb_variant],
-        }
+        cfg = build_cfg(a, mode, a.profile, a.ues, rep, run_id)
         print(f'== {run_id}')
         status = Runner(cfg, d / run_id).execute()
         print(f'== {run_id}: {status}  ({d / run_id})')

@@ -143,3 +143,33 @@ T3510／T3511／T3580 = retry；T3521 = dereg 重送；T3502／T3346 = failure b
 - 工具預設 `--ue-config` 改為追蹤副本；既有 gNB 容器（gnb-vmb、gnb-ctrl-on、gnb-ctrl-off）仍掛載
   validation-results 內的原檔，內容相同，metadata 記錄實際掛載路徑與 sha256。
 - 金鑰全為 0，只限隔離模擬環境。
+
+## 16. 矩陣自動化與 VM A gate（VM B 端，2026-11-18）
+- 介面：`docs/VMA-GATE-INTERFACE.md` v1；客戶端 `scripts/latency/vma.py`，矩陣 `scripts/latency/matrix.py`。
+- 順序檔：`--make-plan OUT.json`（每個 N 依序；rep 奇數 classical→pqc、偶數 pqc→classical）；
+  含 sha256，執行時被修改即拒絕；執行時複製到 `validation-results/latency/matrix-logs/<plan>-<time>/`。
+- 執行：`sudo python3 scripts/run-latency-experiment.py --matrix PLAN.json --vma-user <VM A 帳號> [--max-runs K]`。
+  每場：preflight → gate `status` → `prepare`（須 profile_verified、基準 0、訂閱數 ≥ N）→ 跑一場 →
+  `post-check`（Session 配對、數量等於 VM B 計得的 PDU 成功數、計數歸零）→ 下一場。
+  任一不符即停止整個矩陣；跑失敗時呼叫 `abort`。不自動重試、不跳過、不改順序。
+- 只有 status=COMPLETED 且 `vma.json` 的 `vma_ok=true` 才算一場有效重複；續跑時自動略過。
+- 每場目錄另存 `vma.json`（status／prepare／post-check 原始回應）；每次 gate 呼叫完整記錄在 `vma-calls.jsonl`。
+- SSH：專用金鑰 `~/.ssh/vmb_to_vma_latency`、`StrictHostKeyChecking=yes`、獨立 known_hosts
+  （`--vma-pin-hostkey SHA256:...` 掃描後與 VM A 回報的指紋比對一致才寫入）、BatchMode、IdentitiesOnly。
+- 驗收：`--vma-selftest`（status 必須成功；`ls`、`status; id`、`bash`、錯誤參數等必須 exit 2）。
+- 測試：`tests/latency/fake_gate.py`（同規格的假 gate）＋ `test_vma_matrix.py`；全部 29 項通過。
+
+## 17. 正式前驗收（2026-11-18，全自動，gNB ctrl-on）
+- TLS 內容檢查：prepare 的 `tls_evidence` 必須符合組別（classical：TLSv1.3／X25519／RSA-PSS；
+  pqc：TLSv1.3／X25519MLKEM768／ML-DSA-65；驗證 OK），否則停止；只信 `profile_verified` 不足。
+- 排程門檻規則（決定）：50 ms 定案；未通過照實記錄並標記 `flags: schedule_gate_failed`，場次仍有效。
+- 試跑：
+  | run | 結果 | VM A prepare TLS | 註冊延遲 p50/p95（重新註冊） |
+  |---|---|---|---|
+  | classical 10 UE 60 s（…-233343） | COMPLETED、vma_ok、60/60 | X25519／rsa_pss_rsae_sha256 | 20／47.8 ms |
+  | pqc 10 UE 60 s（…-234108） | COMPLETED、vma_ok、60/60；VM A 自動 classical→pqc | X25519MLKEM768／mldsa65 | 19／29.2 ms |
+  | classical 100 UE 300 s（…-234346） | COMPLETED、vma_ok；2970/2970 成功；UE 896 開機競態（load_deviation） | X25519／rsa_pss_rsae_sha256 | 20／35.5 ms |
+- 300 s／100 UE：門檻 p99 23.7 ms（2871 次觸發，開機期間 2 次）通過；VM B CPU 最高 42.8%；可用記憶體前後
+  9844→9858 MB；封包 62058/62058；VM A post-check 2970 次 Session 配對歸零；每場約 27 MB。
+- UE 開機競態（ACCEPTABLE cell → LIMITED-SERVICE）在 4 次 100 UE 執行中出現 3 次（各 1 台：898、944、896），
+  NODELAY 開關皆有；依決定照實記錄（flags: load_deviation）。

@@ -218,6 +218,7 @@ class LoadAndGateTests(unittest.TestCase):
         self.assertEqual(summ['load']['ues_entered_limited_service'], [imsis[1]])
         self.assertEqual(summ['schedule']['triggers_planned_during_startup_loop'], 0)
         self.assertFalse(summ['schedule_gate']['pass'])            # 700 ms counted, not hidden
+        self.assertEqual(summ['flags'], ['schedule_gate_failed', 'load_deviation'])
         # move loop end later: trigger becomes 'during startup loop' but still in the gate
         trs[imsis[1]].power_on = BASE + 6.0
         summ2 = core.summarize(slots, flows, BASE, 20.0, trs, 5.0, 50.0)

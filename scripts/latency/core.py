@@ -399,7 +399,10 @@ def summarize(slots: list[Slot], flows: list[Flow], t0_wall: float, duration: fl
             'n_triggers': sched['ue_dereg_start_minus_planned_ms'].get('n', 0),
             'info_send_lateness_p99_ms': sched['trigger_lateness_ms'].get('p99'),
             'info_excluding_startup_loop_p99_ms':
-                sched['ue_dereg_start_minus_planned_ms_excluding_startup_loop'].get('p99')}
+                sched['ue_dereg_start_minus_planned_ms_excluding_startup_loop'].get('p99'),
+            'policy': ('decided 2026-11-18: threshold 50 ms fixed; a failing gate is recorded '
+                       'as-is and flagged (schedule_gate_failed); the run stays valid and is not '
+                       'excluded or rerun because of it')}
     sched['ue_dereg_start_note'] = ('UE-log time (ms res.) of Starting de-registration minus '
                                     'planned trigger time; includes ~20 ms UE CLI processing.')
 
@@ -436,7 +439,13 @@ def summarize(slots: list[Slot], flows: list[Flow], t0_wall: float, duration: fl
                 'load_deviation': bool(never),
                 'policy': 'recorded and kept (decision 2026-11-18): run stays valid but is '
                           'flagged; effective load = ues_with_any_accept'}
+    flags = []
+    if gate['pass'] is False:
+        flags.append('schedule_gate_failed')
+    if load and load['load_deviation']:
+        flags.append('load_deviation')
     return {
+        'flags': flags,
         'schedule_gate': gate,
         'load': load,
         'denominators_note': (
