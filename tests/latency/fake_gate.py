@@ -32,7 +32,7 @@ for a, k in zip(args, SPEC[verb]):
 if mode == 'busy':
     out({'ok': False, 'verb': verb, 'error': 'busy'}, 3)
 if verb == 'status':
-    out({'ok': True, 'verb': 'status', 'gate_version': '1', 'vma_utc': '2026-11-18T00:00:00Z',
+    out({'ok': True, 'verb': 'status', 'gate_version': os.environ.get('FAKE_GATE_VERSION', '1'), 'vma_utc': '2026-11-18T00:00:00Z',
          'current_profile': 'classical', 'core_up': True, 'maintenance': False, 'busy': False})
 if verb == 'prepare':
     if mode == 'prepfail':
@@ -54,6 +54,10 @@ if verb == 'post-check':
                       'paired': got if os.environ.get('FAKE_GATE_PAIRED') == 'count' else True,
                       'expected': exp, 'match': got == exp,
                       'unmatched_established': [], 'unmatched_released': []},
-         'counters_after': {'amf_registered_ues': 0, 'smf_sessions': 0, 'zero': True}})
+         'counters_after': {'amf_registered_ues': 0, 'smf_sessions': 0, 'zero': True},
+         **({'sbi_bytes_file': '/x/monitor/sbi-bytes.csv', 'sbi_pcap_file': '/x/monitor/sbi.pcap',
+             'capture_drops': int(os.environ['FAKE_GATE_DROPS'])}
+            if 'FAKE_GATE_DROPS' in os.environ else {}),
+         'warnings': ['capture drops'] if os.environ.get('FAKE_GATE_DROPS', '0') != '0' else []})
 if verb == 'abort':
     out({'ok': True, 'verb': 'abort', 'run_id': args[0]})

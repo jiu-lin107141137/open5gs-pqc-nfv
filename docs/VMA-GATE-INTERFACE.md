@@ -90,3 +90,12 @@ VM B 中止時呼叫：停止該場監測並保存現況，不重建、不清除
   `paired:true`，或 `paired` 為整數且 = established = released = expected（= VM B 計得的 PDU 成功數），
   且 `unmatched_established`／`unmatched_released` 皆為空。第一次全自動試跑
   （trial-classical-ctrl-on-ue010-r1-20261118-233119）因舊判定停止，保留為不計數。
+- 2026-11-19：VM A gate 1.1.0 加入 SBI 擷取（9 個 SBI NF 間 IPv4 TCP，snaplen 96；
+  `monitor/sbi.pcap`、`sbi-bytes.csv`（UTC 每秒、分來源／目的 NF）、`sbi-nf-totals.csv`、
+  `sbi-summary.json`；`resources.csv` 新增 `entity=tcpdump`）。post-check 新增 `sbi_bytes_file`、
+  `sbi_pcap_file`、`capture_drops`（kernel 丟包）。VM B 對 gate ≥ 1.1 檢查這些欄位，缺漏、丟包 > 0
+  或 VM A `warnings` 非空時寫入該場 `vma.json` 的 `flags`，**照實記錄、不停止**。
+  驗收試跑：trial-classical-ctrl-on-ue010-r2-20261119-114401、trial-classical-ctrl-on-ue100-r4-20261119-114542，
+  皆配對歸零、丟包 0。資料率分析以每秒資料切出 `[t0, t0+duration)`，不用整段監測期間總量。
+- 時鐘：兩 VM 各自對網路 NTP 校時，實測相差約 28 ms（同一 InitialUEMessage，VM A 接收時間早於
+  VM B 送出時間）。跨 VM 子區間不以兩端時間直接相減；主要延遲指標以 UE 單一時鐘計算，不受影響。

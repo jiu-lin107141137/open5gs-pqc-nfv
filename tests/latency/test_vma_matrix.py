@@ -124,6 +124,30 @@ class MatrixTests(unittest.TestCase):
         vj = json.loads(next((self.tmp / 'runs').glob('*/*/vma.json')).read_text())
         self.assertTrue(vj['vma_ok'])
 
+    def test_sbi_fields_recorded_and_flagged_not_stopping(self):
+        import os
+        plan = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal')
+        old = dict(os.environ)
+        try:
+            os.environ.update(FAKE_GATE_VERSION='1.1.0', FAKE_GATE_DROPS='3')
+            run_fn, rep, calls = self.runner([])
+            r = mx.run_matrix(plan, gate(self.tmp), rep, run_fn, lambda e: [], lambda *_: None)
+            self.assertIsNone(r['stopped'])                # record-and-flag
+            self.assertEqual(len(calls), 2)
+            vj = json.loads(next((self.tmp / 'runs').glob('*/*/vma.json')).read_text())
+            self.assertTrue(vj['vma_ok'])
+            self.assertIn('sbi_capture_drops', vj['flags'])
+            self.assertEqual(vj['post_check']['capture_drops'], 3)
+            # gate 1.1 without SBI fields -> flagged as missing
+            from latency.vma import post_check_flags
+            self.assertEqual(post_check_flags({'gate_version': '1.1.0'}, {}),
+                             ['sbi_files_missing', 'sbi_capture_drops_unknown'])
+            self.assertEqual(post_check_flags({'gate_version': '1.0.0'}, {}), [])
+            self.assertEqual(post_check_flags({'gate_version': '1.1.0'},
+                             {'sbi_bytes_file': 'a', 'sbi_pcap_file': 'b', 'capture_drops': 0}), [])
+        finally:
+            os.environ.clear(); os.environ.update(old)
+
     def test_stop_on_post_check_mismatch_not_counted(self):
         plan = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal')
         run_fn, rep, calls = self.runner([])

@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 from .runtime import utc_iso
-from .vma import GateError, VmaGate
+from .vma import GateError, VmaGate, post_check_flags
 
 PROFILE_PAIR = ('classical', 'pqc')
 
@@ -112,12 +112,17 @@ def run_matrix(plan: dict, gate: VmaGate, rep_dir_fn, run_fn, preflight_fn, log=
             vma['post_check'] = gate.post_check(run_id, res['t0_utc'], res['end_utc'],
                                                 res['pdu_ok_count'])
             vma['vma_ok'] = True
+            vma['flags'] = post_check_flags(st, vma['post_check'])
         except (GateError, ValueError) as ex:
             vma['post_check_error'] = str(ex)
             (run_dir / 'vma.json').write_text(json.dumps(vma, indent=2))
             return {'stopped': 'post-check', 'entry': e, 'run_id': run_id, 'error': str(ex),
                     'results': results}
         (run_dir / 'vma.json').write_text(json.dumps(vma, indent=2))
-        results.append({'idx': e['idx'], 'run_id': run_id, 'status': 'COMPLETED', 'vma_ok': True})
-        log(f'  done: COMPLETED + VM A post-check ok')
+        results.append({'idx': e['idx'], 'run_id': run_id, 'status': 'COMPLETED', 'vma_ok': True,
+                        'flags': vma['flags']})
+        log(f'  done: COMPLETED + VM A post-check ok'
+            + (f'; flags {vma["flags"]}' if vma['flags'] else '')
+            + (f'; sbi {vma["post_check"].get("sbi_bytes_file")} drops '
+               f'{vma["post_check"].get("capture_drops")}' if 'capture_drops' in vma['post_check'] else ''))
     return {'stopped': None, 'results': results}

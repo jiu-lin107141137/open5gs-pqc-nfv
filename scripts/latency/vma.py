@@ -64,6 +64,30 @@ def tls_evidence_problems(profile: str, ev: dict) -> list[str]:
     return probs
 
 
+def gate_minor(status: dict) -> tuple[int, int]:
+    try:
+        parts = [int(x) for x in str(status.get('gate_version', '')).split('.')[:2]]
+    except ValueError:
+        return (0, 0)
+    return (parts + [0, 0])[0], (parts + [0, 0])[1]
+
+
+def post_check_flags(status: dict, post: dict) -> list[str]:
+    """Record-and-flag (never stop): SBI capture fields of gate >= 1.1 and VM A warnings."""
+    flags = []
+    if gate_minor(status) >= (1, 1):
+        if not post.get('sbi_bytes_file') or not post.get('sbi_pcap_file'):
+            flags.append('sbi_files_missing')
+        d = post.get('capture_drops')
+        if not isinstance(d, int) or isinstance(d, bool):
+            flags.append('sbi_capture_drops_unknown')
+        elif d > 0:
+            flags.append('sbi_capture_drops')
+    if post.get('warnings'):
+        flags.append('vma_post_check_warnings')
+    return flags
+
+
 class GateError(Exception):
     """Gate call failed or its answer does not allow the experiment to go on."""
 
