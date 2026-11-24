@@ -18,11 +18,26 @@
  */
 
 #include "ogs-sbi.h"
+#ifdef OPEN5GS_QKDN_SBI
+#include "qkdn-client.h"
+#endif
 
 #include "curl/curl.h"
 
 #include <openssl/ssl.h>
 #include <openssl/err.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifdef OPEN5GS_QKDN_SBI
+#define QKD_CLIENT_WORKERS 2
+#define QKD_CLIENT_QUEUE_SIZE 8
+#define QKD_PSK_IDENTITY_MAX 128
+#define QKD_PSK_KEY_SIZE 32
+#endif
 
 typedef struct sockinfo_s {
     ogs_poll_t *poll;
@@ -60,6 +75,15 @@ typedef struct connection_s {
 
     ogs_sbi_client_t *client;
     ogs_sbi_client_cb_f client_cb;
+    bool in_multi;
+#ifdef OPEN5GS_QKDN_SBI
+    bool qkd_key_pending;
+    bool qkd_key_done;
+    bool qkd_key_success;
+    bool qkd_cancelled;
+    char qkd_identity[QKD_PSK_IDENTITY_MAX];
+    unsigned char qkd_key[QKD_PSK_KEY_SIZE];
+#endif
 } connection_t;
 
 static OGS_POOL(client_pool, ogs_sbi_client_t);
@@ -80,8 +104,162 @@ static void connection_free(connection_t *conn);
 static void connection_remove_all(ogs_sbi_client_t *client);
 static void connection_timer_expired(void *data);
 
+#ifdef OPEN5GS_QKDN_SBI
+static ogs_sbi_qkd_psk_provider_f qkd_psk_provider;
+static ogs_queue_t *qkd_client_queue;
+static ogs_thread_t *qkd_client_threads[QKD_CLIENT_WORKERS];
+static ogs_thread_mutex_t qkd_client_mutex;
+static ogs_thread_cond_t qkd_client_cond;
+static ogs_socket_t qkd_notify_fd[2] = { INVALID_SOCKET, INVALID_SOCKET };
+static ogs_poll_t *qkd_notify_poll;
+
+static void qkd_client_worker(void *data);
+static void qkd_client_completion_handler(
+        short when, ogs_socket_t fd, void *data);
+
+static int qkd_tls_client_callback(
+        SSL *ssl, const EVP_MD *md, const unsigned char **identity,
+        size_t *identity_len, SSL_SESSION **session)
+{
+    SSL_CTX *ctx = NULL;
+    connection_t *conn = NULL;
+    size_t identity_size;
+    static const unsigned char aes128_gcm_sha256[] = { 0x13, 0x01 };
+    const SSL_CIPHER *cipher = NULL;
+    SSL_SESSION *new_session = NULL;
+
+    /* OpenSSL calls this once with md == NULL to offer an external PSK.
+     * If the server selects it, OpenSSL may call again with the digest. */
+    if (!ssl || (md && EVP_MD_get_type(md) != NID_sha256) || !identity ||
+            !identity_len || !session)
+        return 0;
+    ogs_info("[QKDN-PSK] AMF TLS client PSK callback invoked [digest=%s]",
+            md ? "SHA256" : "initial");
+    ctx = SSL_get_SSL_CTX(ssl);
+    if (!ctx)
+        return 0;
+    conn = SSL_CTX_get_app_data(ctx);
+    if (!conn || !conn->qkd_key_success)
+        return 0;
+    identity_size = strnlen(conn->qkd_identity,
+            sizeof(conn->qkd_identity));
+    if (!identity_size || identity_size >= sizeof(conn->qkd_identity))
+        return 0;
+
+    cipher = SSL_CIPHER_find(ssl, aes128_gcm_sha256);
+    new_session = SSL_SESSION_new();
+    if (!cipher || !new_session ||
+            SSL_SESSION_set1_master_key(new_session, conn->qkd_key,
+                sizeof(conn->qkd_key)) != 1 ||
+            SSL_SESSION_set_cipher(new_session, cipher) != 1 ||
+            SSL_SESSION_set_protocol_version(new_session, TLS1_3_VERSION) != 1) {
+        SSL_SESSION_free(new_session);
+        return 0;
+    }
+
+    *identity = (const unsigned char *)conn->qkd_identity;
+    *identity_len = identity_size;
+    *session = new_session;
+    return 1;
+}
+
+static void qkd_client_worker(void *data)
+{
+    connection_t *conn = NULL;
+    int rv;
+    char notify = 1;
+    (void)data;
+
+    for (;;) {
+        rv = ogs_queue_pop(qkd_client_queue, (void **)&conn);
+        if (rv == OGS_DONE)
+            break;
+        if (rv != OGS_OK)
+            continue;
+
+        rv = qkd_psk_provider ? qkd_psk_provider(
+                conn->client->fqdn,
+                conn->qkd_identity, sizeof(conn->qkd_identity),
+                conn->qkd_key, sizeof(conn->qkd_key)) : OGS_ERROR;
+        if (rv == OGS_OK) {
+            unsigned char digest[EVP_MAX_MD_SIZE];
+            unsigned int digest_len = 0;
+            char fingerprint[25];
+            size_t i;
+
+            if (EVP_Digest(conn->qkd_identity,
+                        strlen(conn->qkd_identity), digest, &digest_len,
+                        EVP_sha256(), NULL) == 1 && digest_len >= 12) {
+                for (i = 0; i < 12; i++)
+                    snprintf(fingerprint + i * 2,
+                            sizeof(fingerprint) - i * 2, "%02x", digest[i]);
+                ogs_info("[QKDN-PSK] SBI client grant identity fingerprint=%s",
+                        fingerprint);
+            }
+            OPENSSL_cleanse(digest, sizeof(digest));
+        }
+        ogs_thread_mutex_lock(&qkd_client_mutex);
+        conn->qkd_key_success = rv == OGS_OK;
+        conn->qkd_key_pending = false;
+        conn->qkd_key_done = true;
+        ogs_thread_cond_broadcast(&qkd_client_cond);
+        ogs_thread_mutex_unlock(&qkd_client_mutex);
+        (void)ogs_send(qkd_notify_fd[1], &notify, sizeof(notify), 0);
+    }
+}
+
+static void qkd_client_completion_handler(
+        short when, ogs_socket_t fd, void *data)
+{
+    char buf[128];
+    ssize_t n;
+    ogs_sbi_client_t *client = NULL;
+    connection_t *conn = NULL, *next_conn = NULL;
+    bool done, success, cancelled;
+    CURLMcode code;
+
+    ogs_assert(when == OGS_POLLIN);
+    (void)data;
+    do {
+        n = ogs_recv(fd, buf, sizeof(buf), 0);
+    } while (n > 0);
+
+    ogs_list_for_each(&ogs_sbi_self()->client_list, client) {
+        ogs_list_for_each_safe(&client->connection_list, next_conn, conn) {
+            ogs_thread_mutex_lock(&qkd_client_mutex);
+            done = conn->qkd_key_done;
+            success = conn->qkd_key_success;
+            cancelled = conn->qkd_cancelled;
+            conn->qkd_key_done = false;
+            ogs_thread_mutex_unlock(&qkd_client_mutex);
+            if (!done)
+                continue;
+            if (cancelled || !success) {
+                if (!cancelled)
+                    ogs_error("QKDN key allocation failed for SBI TLS");
+                if (!cancelled)
+                    conn->client_cb(OGS_ERROR, NULL, conn->data);
+                connection_remove(conn);
+                continue;
+            }
+            code = curl_multi_add_handle(client->multi, conn->easy);
+            if (code != CURLM_OK) {
+                ogs_error("Could not add QKD SBI request to libcurl: %s",
+                        curl_multi_strerror(code));
+                conn->client_cb(OGS_ERROR, NULL, conn->data);
+                connection_remove(conn);
+            } else {
+                conn->in_multi = true;
+            }
+        }
+    }
+}
+#endif
+
 void ogs_sbi_client_init(int num_of_sockinfo_pool, int num_of_connection_pool)
 {
+    int i;
+
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
     ogs_list_init(&ogs_sbi_self()->client_list);
@@ -90,10 +268,56 @@ void ogs_sbi_client_init(int num_of_sockinfo_pool, int num_of_connection_pool)
     ogs_pool_init(&sockinfo_pool, num_of_sockinfo_pool);
     ogs_pool_init(&connection_pool, num_of_connection_pool);
 
+#ifdef OPEN5GS_QKDN_SBI
+    ogs_thread_mutex_init(&qkd_client_mutex);
+    ogs_thread_cond_init(&qkd_client_cond);
+    qkd_client_queue = ogs_queue_create(QKD_CLIENT_QUEUE_SIZE);
+    ogs_assert(qkd_client_queue);
+    ogs_assert(ogs_socketpair(AF_SOCKPAIR, SOCK_STREAM, 0,
+                qkd_notify_fd) == OGS_OK);
+    ogs_assert(ogs_nonblocking(qkd_notify_fd[0]) == OGS_OK);
+    ogs_assert(ogs_nonblocking(qkd_notify_fd[1]) == OGS_OK);
+    qkd_notify_poll = ogs_pollset_add(ogs_app()->pollset, OGS_POLLIN,
+            qkd_notify_fd[0], qkd_client_completion_handler, NULL);
+    ogs_assert(qkd_notify_poll);
+    for (i = 0; i < QKD_CLIENT_WORKERS; i++) {
+        qkd_client_threads[i] = ogs_thread_create(qkd_client_worker, NULL);
+        ogs_assert(qkd_client_threads[i]);
+    }
+#endif
+
 }
 void ogs_sbi_client_final(void)
 {
+    int i;
+
     ogs_sbi_client_remove_all();
+
+#ifdef OPEN5GS_QKDN_SBI
+    ogs_queue_term(qkd_client_queue);
+    for (i = 0; i < QKD_CLIENT_WORKERS; i++) {
+        if (qkd_client_threads[i]) {
+            ogs_thread_destroy(qkd_client_threads[i]);
+            qkd_client_threads[i] = NULL;
+        }
+    }
+    ogs_queue_destroy(qkd_client_queue);
+    qkd_client_queue = NULL;
+    if (qkd_notify_poll) {
+        ogs_pollset_remove(qkd_notify_poll);
+        qkd_notify_poll = NULL;
+    }
+    if (qkd_notify_fd[0] != INVALID_SOCKET) {
+        ogs_closesocket(qkd_notify_fd[0]);
+        qkd_notify_fd[0] = INVALID_SOCKET;
+    }
+    if (qkd_notify_fd[1] != INVALID_SOCKET) {
+        ogs_closesocket(qkd_notify_fd[1]);
+        qkd_notify_fd[1] = INVALID_SOCKET;
+    }
+    ogs_thread_cond_destroy(&qkd_client_cond);
+    ogs_thread_mutex_destroy(&qkd_client_mutex);
+#endif
 
     ogs_pool_final(&client_pool);
     ogs_pool_final(&sockinfo_pool);
@@ -101,6 +325,14 @@ void ogs_sbi_client_final(void)
 
     curl_global_cleanup();
 }
+
+#ifdef OPEN5GS_QKDN_SBI
+void ogs_sbi_client_set_qkd_psk_provider(
+        ogs_sbi_qkd_psk_provider_f provider)
+{
+    qkd_psk_provider = provider;
+}
+#endif
 
 ogs_sbi_client_t *ogs_sbi_client_add(
         OpenAPI_uri_scheme_e scheme,
@@ -299,6 +531,12 @@ void ogs_sbi_client_stop(ogs_sbi_client_t *client)
     ogs_assert(client);
 
     ogs_list_for_each(&client->connection_list, conn) {
+#ifdef OPEN5GS_QKDN_SBI
+        ogs_thread_mutex_lock(&qkd_client_mutex);
+        if (conn->qkd_key_pending || conn->qkd_key_done)
+            conn->qkd_cancelled = true;
+        ogs_thread_mutex_unlock(&qkd_client_mutex);
+#endif
         ogs_assert(conn->client_cb);
         conn->client_cb(OGS_DONE, NULL, conn->data);
     }
@@ -392,38 +630,74 @@ static void pqc_tls_info_callback(const SSL *ssl, int where, int ret)
     if (!(where & SSL_CB_HANDSHAKE_DONE))
         return;
 
+#ifdef OPEN5GS_QKDN_SBI
+    group = SSL_group_to_name(ssl, SSL_get_negotiated_group(ssl));
+#else
     group = SSL_get0_group_name(ssl);
+#endif
 
     ogs_info("[PQC-TLS] Handshake completed: "
              "TLS=%s, Group=%s, Cipher=%s",
              SSL_get_version(ssl),
              group ? group : "unknown",
              SSL_get_cipher_name(ssl));
+
+#ifdef OPEN5GS_QKDN_SBI
+    {
+        SSL_CTX *ctx = SSL_get_SSL_CTX(ssl);
+        connection_t *conn = ctx ? SSL_CTX_get_app_data(ctx) : NULL;
+        if (conn && conn->qkd_key_success) {
+            OPENSSL_cleanse(conn->qkd_key, sizeof(conn->qkd_key));
+            OPENSSL_cleanse(conn->qkd_identity, sizeof(conn->qkd_identity));
+            conn->qkd_key_success = false;
+        }
+    }
+#endif
 }
 
 /* User-defined SSL_CTX callback function */
 static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userdata)
 {
     SSL_CTX *ctx = (SSL_CTX *)sslctx;
-    ogs_sbi_client_t *client = userdata;
+    connection_t *conn = userdata;
+    ogs_sbi_client_t *client = conn ? conn->client : NULL;
+    const char *groups = getenv("OPEN5GS_TLS_GROUP");
+    const char *sigalgs = getenv("OPEN5GS_TLS_SIGALGS");
 
     ogs_assert(ctx);
     ogs_assert(client);
 
-    if (SSL_CTX_set1_groups_list(
-            ctx, "X25519MLKEM768") != 1) {
-        ogs_error("Failed to configure PQC TLS group: %s",
+    if (!groups || !groups[0]) groups = "X25519MLKEM768";
+    if (strcmp(groups, "default") != 0 &&
+            SSL_CTX_set1_groups_list(ctx, groups) != 1) {
+        ogs_error("Failed to configure TLS group '%s': %s", groups,
                   ERR_error_string(ERR_get_error(), NULL));
         return CURLE_SSL_CONNECT_ERROR;
     }
 
-    if (SSL_CTX_set1_sigalgs_list(ctx, "mldsa65") != 1) {
-        ogs_error("Failed to configure ML-DSA-65 TLS signatures: %s", 
-		  ERR_error_string(ERR_get_error(), NULL));
-	return CURLE_SSL_CONNECT_ERROR;
+    if (!sigalgs || !sigalgs[0]) sigalgs = "mldsa65";
+    if (strcmp(sigalgs, "default") != 0 &&
+            SSL_CTX_set1_sigalgs_list(ctx, sigalgs) != 1) {
+        ogs_error("Failed to configure TLS signature algorithms '%s': %s",
+                  sigalgs, ERR_error_string(ERR_get_error(), NULL));
+        return CURLE_SSL_CONNECT_ERROR;
     }
 
     SSL_CTX_set_info_callback(ctx, pqc_tls_info_callback);
+
+#ifdef OPEN5GS_QKDN_SBI
+    if (conn->qkd_key_success) {
+        if (SSL_CTX_set_ciphersuites(ctx, "TLS_AES_128_GCM_SHA256") != 1) {
+            ogs_error("Could not configure TLS 1.3 QKD PSK cipher suite: %s",
+                    ERR_error_string(ERR_get_error(), NULL));
+            return CURLE_SSL_CONNECT_ERROR;
+        }
+        SSL_CTX_set_psk_use_session_callback(ctx, qkd_tls_client_callback);
+        /* This SSL_CTX belongs to this one curl easy handle. */
+        SSL_CTX_set_app_data(ctx, conn);
+        return CURLE_OK;
+    }
+#endif
 
     if (client->sslkeylog) {
         SSL_CTX_set_app_data(ctx, client->sslkeylog);
@@ -580,7 +854,7 @@ static connection_t *connection_add(
 
         /* Enforce PQC TLS settings through the OpenSSL callback */
         CHECK_TLS_OPTION(CURLOPT_SSL_CTX_FUNCTION, sslctx_callback);
-        CHECK_TLS_OPTION(CURLOPT_SSL_CTX_DATA, client);
+        CHECK_TLS_OPTION(CURLOPT_SSL_CTX_DATA, conn);
 
 #undef CHECK_TLS_OPTION
     }
@@ -645,8 +919,71 @@ static connection_t *connection_add(
     curl_easy_setopt(conn->easy, CURLOPT_ERRORBUFFER, conn->error);
 
     ogs_assert(client->multi);
+#ifdef OPEN5GS_QKDN_SBI
+    {
+        char peer_sae[65];
+        const char *legacy_target = getenv("AMF_QKDN_PSK_TARGET");
+        bool mapped_target = client->fqdn &&
+                ogs_sbi_qkd_peer_for_target(client->fqdn, peer_sae,
+                    sizeof(peer_sae)) == OGS_OK;
+        bool legacy_amf_target = client->fqdn && legacy_target &&
+                getenv("AMF_QKDN_ENC_KEYS_URL") &&
+                strcmp(client->fqdn, legacy_target) == 0;
+        if (client->scheme == OpenAPI_uri_scheme_https && qkd_psk_provider &&
+                (mapped_target || legacy_amf_target)) {
+            CURLcode qkd_rc;
+
+            qkd_rc = curl_easy_setopt(
+                    conn->easy, CURLOPT_FRESH_CONNECT, 1L);
+            if (qkd_rc == CURLE_OK)
+                qkd_rc = curl_easy_setopt(
+                        conn->easy, CURLOPT_FORBID_REUSE, 1L);
+            if (qkd_rc == CURLE_OK)
+                qkd_rc = curl_easy_setopt(
+                        conn->easy, CURLOPT_SSL_SESSIONID_CACHE, 0L);
+            /* A TLS 1.3 external-PSK handshake has no X.509 peer
+             * certificate. The QKD PSK authenticates this SBI peer. */
+            if (qkd_rc == CURLE_OK)
+                qkd_rc = curl_easy_setopt(
+                        conn->easy, CURLOPT_SSL_VERIFYPEER, 0L);
+            if (qkd_rc == CURLE_OK)
+                qkd_rc = curl_easy_setopt(
+                        conn->easy, CURLOPT_SSL_VERIFYHOST, 0L);
+            if (qkd_rc != CURLE_OK) {
+                OPENSSL_cleanse(peer_sae, sizeof(peer_sae));
+                ogs_error("Could not isolate QKD SBI TLS connection: %s",
+                        curl_easy_strerror(qkd_rc));
+                ogs_list_remove(&client->connection_list, conn);
+                connection_free(conn);
+                return NULL;
+            }
+            OPENSSL_cleanse(peer_sae, sizeof(peer_sae));
+            conn->qkd_key_pending = true;
+            rc = ogs_queue_trypush(qkd_client_queue, conn);
+            if (rc != OGS_OK) {
+                char notify = 1;
+
+                /* Queue saturation is an asynchronous SBI request failure,
+                 * not a connection-construction failure. Keep the connection
+                 * in the client list so the normal completion callback can
+                 * report OGS_ERROR instead of making callers assert(). */
+                ogs_thread_mutex_lock(&qkd_client_mutex);
+                conn->qkd_key_pending = false;
+                conn->qkd_key_done = true;
+                conn->qkd_key_success = false;
+                ogs_thread_mutex_unlock(&qkd_client_mutex);
+                ogs_warn(
+                    "QKDN key worker queue is full; failing SBI request asynchronously");
+                (void)ogs_send(qkd_notify_fd[1], &notify, sizeof(notify), 0);
+                return conn;
+            }
+            return conn;
+        }
+    }
+#endif
     rc = curl_multi_add_handle(client->multi, conn->easy);
     mcode_or_die("connection_add: curl_multi_add_handle", rc);
+    conn->in_multi = true;
 
     return conn;
 }
@@ -659,10 +996,18 @@ static void connection_remove(connection_t *conn)
     client = conn->client;
     ogs_assert(client);
 
+#ifdef OPEN5GS_QKDN_SBI
+    ogs_thread_mutex_lock(&qkd_client_mutex);
+    while (conn->qkd_key_pending)
+        ogs_thread_cond_wait(&qkd_client_cond, &qkd_client_mutex);
+    ogs_thread_mutex_unlock(&qkd_client_mutex);
+#endif
+
     ogs_list_remove(&client->connection_list, conn);
 
     ogs_assert(client->multi);
-    curl_multi_remove_handle(client->multi, conn->easy);
+    if (conn->in_multi)
+        curl_multi_remove_handle(client->multi, conn->easy);
 
     connection_free(conn);
 }
@@ -683,6 +1028,11 @@ static void connection_free(connection_t *conn)
 
     if (conn->memory)
         ogs_free(conn->memory);
+
+#ifdef OPEN5GS_QKDN_SBI
+    OPENSSL_cleanse(conn->qkd_key, sizeof(conn->qkd_key));
+    OPENSSL_cleanse(conn->qkd_identity, sizeof(conn->qkd_identity));
+#endif
 
     if (conn->easy)
         curl_easy_cleanup(conn->easy);
@@ -724,6 +1074,18 @@ static void connection_timer_expired(void *data)
 
     conn = data;
     ogs_assert(conn);
+
+#ifdef OPEN5GS_QKDN_SBI
+    ogs_thread_mutex_lock(&qkd_client_mutex);
+    if (conn->qkd_key_pending) {
+        conn->qkd_cancelled = true;
+        ogs_thread_mutex_unlock(&qkd_client_mutex);
+        ogs_assert(conn->client_cb);
+        conn->client_cb(OGS_TIMEUP, NULL, conn->data);
+        return;
+    }
+    ogs_thread_mutex_unlock(&qkd_client_mutex);
+#endif
 
     ogs_error("Connection timer expired [METHOD:%s]", conn->method);
 

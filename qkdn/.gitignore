@@ -1,4 +1,5 @@
 dist/
+dist-qkdn-only/
 **/.state/
 .pqc-build/
 .pqc-local/

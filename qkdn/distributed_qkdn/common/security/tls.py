@@ -52,10 +52,16 @@ def server_hello_group(data: bytes) -> int:
 
 
 class TLSIdentity:
-    def __init__(self, certificate: Path, key: Path, ca: Path, peers: dict, server: bool) -> None:
-        certificate_fingerprint(ca)
-        certificate_fingerprint(certificate)
-        self.peers = {certificate_fingerprint(Path(cert)): principal for principal, cert in peers.items()}
+    def __init__(self, certificate: Path, key: Path, ca: Path, peers: dict, server: bool,
+                 profile: str = "pqc") -> None:
+        if profile not in ("pqc", "classical"):
+            raise TLSBlocked("unsupported TLS profile")
+        if profile == "pqc":
+            certificate_fingerprint(ca)
+            certificate_fingerprint(certificate)
+        self.profile = profile
+        self.peers = {hashlib.sha256(ssl.PEM_cert_to_DER_cert(Path(cert).read_text())).hexdigest(): principal
+                      for principal, cert in peers.items()}
         if len(self.peers) != len(peers):
             raise TLSBlocked("duplicate certificate identity")
         self.evidence = weakref.WeakKeyDictionary()
@@ -69,7 +75,8 @@ class TLSIdentity:
             context.num_tickets = 0
         if not hasattr(context, "_msg_callback"):
             raise TLSBlocked("Python SSL handshake inspection unavailable")
-        context._msg_callback = self._message
+        if profile == "pqc":
+            context._msg_callback = self._message
         self.context = context
 
     def _message(self, connection, direction, version, content_type, message_type, data):
@@ -89,7 +96,9 @@ class TLSIdentity:
         if connection is None:
             raise TLSBlocked("TLS required; plaintext is forbidden")
         evidence = self.evidence.get(connection, {})
-        if (connection.version() != "TLSv1.3" or connection.session_reused or evidence.get("invalid")
+        if connection.version() != "TLSv1.3" or connection.session_reused:
+            raise TLSBlocked("TLS 1.3 full mutual-authentication handshake required")
+        if self.profile == "pqc" and (evidence.get("invalid")
                 or evidence.get("group") != GROUP
                 or evidence.get("signature_read") != SIGNATURE
                 or evidence.get("signature_write") != SIGNATURE):
@@ -98,6 +107,8 @@ class TLSIdentity:
         principal = self.peers.get(digest)
         if principal is None:
             raise TLSBlocked("unregistered certificate identity")
-        return {"peer": principal, "version": connection.version(), "group": "X25519MLKEM768",
-                "peer_signature": "ML-DSA-65", "local_signature": "ML-DSA-65",
+        return {"peer": principal, "version": connection.version(),
+                "group": "X25519MLKEM768" if self.profile == "pqc" else "classical",
+                "peer_signature": "ML-DSA-65" if self.profile == "pqc" else "ECDSA P-256",
+                "local_signature": "ML-DSA-65" if self.profile == "pqc" else "ECDSA P-256",
                 "cipher": connection.cipher()[0], "peer_fingerprint_sha256": digest}

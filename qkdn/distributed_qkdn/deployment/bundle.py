@@ -15,9 +15,15 @@ def run_openssl(*args):
 
 def provision(directory, config, days):
     directory.mkdir(mode=0o700)
-    run_openssl('req', '-x509', '-newkey', 'ML-DSA-65', '-noenc', '-keyout', directory/'ca.key',
+    profile = config.get('tls_profile', 'pqc')
+    if profile not in ('pqc', 'classical'):
+        raise ValueError("tls_profile must be 'pqc' or 'classical'")
+    key_args = (['-newkey', 'ML-DSA-65'] if profile == 'pqc' else
+                ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256'])
+    run_openssl('req', '-x509', *key_args, '-noenc', '-keyout', directory/'ca.key',
         '-out', directory/'ca.crt', '-days', days, '-subj', '/CN=QKDN deployment CA',
-        '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+        '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
+        *(('-sha256',) if profile == 'classical' else ()))
     manifest = {}
     servers = [config['controller'], *config['nodes']]
     principals = [(e['id'], e) for e in servers]+[(s['id'], None) for s in config.get('saes', [])]
@@ -36,11 +42,12 @@ def provision(directory, config, days):
             ext.append('subjectAltName='+','.join(sans))
         extfile = directory/(stem+'.ext')
         extfile.write_text('\n'.join(ext)+'\n')
-        run_openssl('req', '-new', '-newkey', 'ML-DSA-65', '-noenc', '-keyout', directory/(stem+'.key'),
+        run_openssl('req', '-new', *key_args, '-noenc', '-keyout', directory/(stem+'.key'),
                     '-out', directory/(stem+'.csr'), '-subj', '/CN='+principal)
         run_openssl('x509', '-req', '-in', directory/(stem+'.csr'), '-CA', directory/'ca.crt',
                     '-CAkey', directory/'ca.key', '-set_serial', index+1, '-days', days,
-                    '-extfile', extfile, '-out', directory/(stem+'.crt'))
+                    '-extfile', extfile, *(('-sha256',) if profile == 'classical' else ()),
+                    '-out', directory/(stem+'.crt'))
         manifest[principal] = stem
     (directory/'identities.json').write_text(json.dumps(manifest, indent=2)+'\n')
     return manifest
@@ -56,6 +63,7 @@ def prepare(config, destination, days=30):
         raise ValueError('certificate lifetime must be 1 to 365 days')
     if 'deployment' in config:
         raise ValueError('prepare requires the full operator topology, not an assigned bundle')
+    profile = config.get('tls_profile', 'pqc')
     destination = Path(destination).resolve()
     source = Path(__file__).resolve().parents[1]
     if destination.is_relative_to(source):
@@ -92,7 +100,8 @@ def prepare(config, destination, days=30):
             if role != 'manager':
                 assigned['dashboard'] = {**assigned.get('dashboard', {}), 'enabled': False}
             (bundle/'deployment.json').write_text(json.dumps(assigned, indent=2)+'\n')
-            (bundle/'openssl.cnf').write_text((source/'config'/'openssl.cnf').read_text())
+            openssl_config = 'openssl_classical.cnf' if profile == 'classical' else 'openssl.cnf'
+            (bundle/'openssl.cnf').write_text((source/'config'/openssl_config).read_text())
             script(bundle/'run.sh', '''#!/usr/bin/env bash
 set -euo pipefail
 bundle_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -119,7 +128,8 @@ exec "${QKDN_PYTHON:-python}" -m distributed_qkdn.deployment service --bundle "$
 ''')
             usage = ('bash admin.sh status' if role == 'manager' else 'bash run.sh status --peer-sae '+next(iter(next(s['peers'] for s in config.get('saes', []) if s['id'] == principal)), 'PEER_ID') if role == 'sae' else 'bash check.sh --network')
             (bundle/'README.txt').write_text(f'''QKDN deployment: {role} {principal}
-Activate an OpenSSL 3.5-enabled Python 3.10 environment first.
+Activate a Python 3.10 environment with OpenSSL 3.5 or newer first.
+TLS profile: {profile}.
 Run bash check.sh. Manager/nodes: bash run.sh. SAE clients require an operation.
 Role-specific command: {usage}
 Run bash check.sh --network after peers start.

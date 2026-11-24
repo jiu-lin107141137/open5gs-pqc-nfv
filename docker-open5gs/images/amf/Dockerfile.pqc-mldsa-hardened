@@ -5,7 +5,8 @@ ARG OPEN5GS_VERSION="v2.7.6"
 ARG UBUNTU_VERSION="jammy"
 
 #FROM base-open5gs:${OPEN5GS_VERSION} AS builder
-FROM base-open5gs:v2.7.6-pqc-mldsa-hardened AS builder
+ARG OPEN5GS_BUILDER_IMAGE=base-open5gs:v2.7.6-pqc-mldsa-hardened
+FROM ${OPEN5GS_BUILDER_IMAGE} AS builder
 
 #FROM ubuntu:${UBUNTU_VERSION}
 FROM open5gs-pqc-runtime:noble

@@ -20,7 +20,7 @@ COPY open5gs-pqc-mldsa-src /open5gs-mldsa
 
 WORKDIR /open5gs-mldsa
 
-RUN meson setup build \
+RUN CFLAGS="-DOPEN5GS_QKDN_SBI" meson setup build \
     --prefix=/open5gs-mldsa/install \
     -Dinstall_tls_credentials=false \
     -Dinstall_hnet_credentials=false \

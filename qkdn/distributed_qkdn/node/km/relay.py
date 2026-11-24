@@ -35,7 +35,7 @@ class Relay:
         with self.store.lock, self.store.db:
             self.store._expire()
             return [{'id': r['id'], 'expires': r['expires'],'bits':r['bits']} for r in self.store.db.execute(
-                "SELECT id,expires,bits FROM keys WHERE link=? AND bits BETWEEN 8 AND 256 AND state='available' "
+                "SELECT id,expires,bits FROM keys WHERE link=? AND bits BETWEEN 8 AND 4096 AND state='available' "
                 "AND expires>? ORDER BY created,id LIMIT 512",
                 (link, time.time()+delivery_window(self.store.policy)+1))]
 

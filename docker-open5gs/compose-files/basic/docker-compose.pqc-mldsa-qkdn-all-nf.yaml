@@ -1,0 +1,165 @@
+# All SBI Network Functions use OpenSSL 3.5 and QKDN external-PSK TLS.
+# Pairwise QKDN provisioning is defined in qkdn/distributed_qkdn/config/open5gs_all_nf.json.
+x-qkdn-environment: &qkdn-environment
+  OPEN5GS_QKDN_PKI_DIR: /opt/qkdn/sae/pki
+  OPEN5GS_QKDN_PEER_MAP: /etc/open5gs/qkdn-peers.json
+  OPEN5GS_QKDN_TLS_GROUP: ${OPEN5GS_QKDN_TLS_GROUP:-X25519MLKEM768}
+  OPEN5GS_STARTUP_WARMUP_SECONDS: ${OPEN5GS_STARTUP_WARMUP_SECONDS:-10}
+
+x-qkdn-warmup: &qkdn-warmup
+  entrypoint: ["/bin/sh", "/opt/open5gs-qkdn-warmup.sh"]
+
+services:
+  nrf:
+    <<: *qkdn-warmup
+    image: nrf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_STARTUP_WARMUP_SECONDS: "0"
+      OPEN5GS_NF_EXECUTABLE: open5gs-nrfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-a.qkdn.test:19611/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-NRF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_NRF_BUNDLE:?Set QKDN_SAE_NRF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  amf:
+    <<: *qkdn-warmup
+    image: amf:v2.7.6-pqc-mldsa-hardened
+    ports: !reset []
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-amfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-b.qkdn.test:19612/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-AMF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_AMF_BUNDLE:?Set QKDN_SAE_AMF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  smf:
+    <<: *qkdn-warmup
+    image: smf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-smfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-c.qkdn.test:19613/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-SMF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_SMF_BUNDLE:?Set QKDN_SAE_SMF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  ausf:
+    <<: *qkdn-warmup
+    image: ausf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-ausfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-d.qkdn.test:19614/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-AUSF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_AUSF_BUNDLE:?Set QKDN_SAE_AUSF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  udm:
+    <<: *qkdn-warmup
+    image: udm:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-udmd
+      OPEN5GS_QKDN_KEYS_URL: https://node-e.qkdn.test:19615/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-UDM
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_UDM_BUNDLE:?Set QKDN_SAE_UDM_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  udr:
+    <<: *qkdn-warmup
+    image: udr:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-udrd
+      OPEN5GS_QKDN_KEYS_URL: https://node-f.qkdn.test:19616/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-UDR
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_UDR_BUNDLE:?Set QKDN_SAE_UDR_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  pcf:
+    <<: *qkdn-warmup
+    image: pcf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-pcfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-g.qkdn.test:19617/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-PCF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_PCF_BUNDLE:?Set QKDN_SAE_PCF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  nssf:
+    <<: *qkdn-warmup
+    image: nssf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-nssfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-h.qkdn.test:19618/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-NSSF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_NSSF_BUNDLE:?Set QKDN_SAE_NSSF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+  bsf:
+    <<: *qkdn-warmup
+    image: bsf:v2.7.6-pqc-mldsa-hardened
+    networks:
+      qkdn:
+    environment:
+      <<: *qkdn-environment
+      OPEN5GS_NF_EXECUTABLE: open5gs-bsfd
+      OPEN5GS_QKDN_KEYS_URL: https://node-i.qkdn.test:19619/api/v1/keys
+      OPEN5GS_QKDN_SAE_ID: SAE-BSF
+    volumes:
+      - ../../../qkdn/config/open5gs-qkdn-peer-map.json:/etc/open5gs/qkdn-peers.json:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_BSF_BUNDLE:?Set QKDN_SAE_BSF_BUNDLE}:/opt/qkdn/sae:ro
+      - ../../images/common/open5gs-qkdn-warmup.sh:/opt/open5gs-qkdn-warmup.sh:ro
+
+networks:
+  open5gs:
+    external: true
+    name: open5gs
+  qkdn:
+    external: true
+    name: ${QKDN_DOCKER_NETWORK:?Set QKDN_DOCKER_NETWORK}

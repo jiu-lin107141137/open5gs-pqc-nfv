@@ -9,6 +9,7 @@
 
 # Certificates and local test PKI
 mldsa-certs/
+ecdsa-certs/
 security-tests/
 
 # Build artifacts

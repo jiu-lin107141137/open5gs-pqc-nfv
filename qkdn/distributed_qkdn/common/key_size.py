@@ -14,6 +14,9 @@ def split(material, number, size=256):
 
 def validate_inputs(bits, count, needed):
     if (not isinstance(bits,list) or len(bits)!=count or not 1<=len(bits)<=512
-        or any(type(b) is not int or not 8<=b<=256 or b%8 for b in bits)
+        # A single BB84 round may yield a larger raw pool row than the
+        # 256-bit TLS key. Delivery consumes only the requested prefix and
+        # preserves the tail for later requests.
+        or any(type(b) is not int or not 8<=b<=4096 or b%8 for b in bits)
         or sum(bits)<needed or sum(bits[:-1])>=needed):
         raise ValueError('invalid material allocation')

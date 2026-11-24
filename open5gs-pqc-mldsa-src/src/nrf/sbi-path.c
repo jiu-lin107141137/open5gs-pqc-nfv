@@ -19,6 +19,82 @@
 
 #include "sbi-path.h"
 
+#ifdef OPEN5GS_QKDN_SBI
+#include "qkdn-client.h"
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+static int nrf_qkdn_psk_server_callback(
+        SSL *ssl, const unsigned char *identity, size_t identity_len,
+        SSL_SESSION **session)
+{
+    nrf_qkdn_key_t qkd_key = {0};
+    static const unsigned char aes128_gcm_sha256[] = { 0x13, 0x01 };
+    const SSL_CIPHER *cipher = NULL;
+    SSL_SESSION *new_session = NULL;
+    char key_id[NRF_QKDN_KEY_ID_MAX];
+    int rv;
+
+    if (!ssl || !identity || !session) {
+        ogs_error("[QKDN-PSK] NRF PSK callback received invalid arguments");
+        return 0;
+    }
+    ogs_info("[QKDN-PSK] NRF PSK callback invoked [identity length=%zu]",
+            identity_len);
+    if (identity_len != 36) {
+        ogs_error("[QKDN-PSK] NRF rejected PSK identity [length=%zu]",
+                identity_len);
+        return 0;
+    }
+
+    memcpy(key_id, identity, identity_len);
+    key_id[identity_len] = '\0';
+    rv = nrf_qkdn_key_retrieve(key_id, &qkd_key);
+    if (rv != OGS_OK) {
+        nrf_qkdn_key_clear(&qkd_key);
+        return 0;
+    }
+
+    {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int digest_len = 0;
+        char fingerprint[25];
+        size_t i;
+
+        if (EVP_Digest(key_id, strlen(key_id), digest, &digest_len,
+                    EVP_sha256(), NULL) == 1 && digest_len >= 12) {
+            for (i = 0; i < 12; i++)
+                snprintf(fingerprint + i * 2,
+                        sizeof(fingerprint) - i * 2, "%02x", digest[i]);
+            ogs_info("[QKDN-PSK] NRF grant identity fingerprint=%s",
+                    fingerprint);
+        }
+        OPENSSL_cleanse(digest, sizeof(digest));
+    }
+
+    cipher = SSL_CIPHER_find(ssl, aes128_gcm_sha256);
+    new_session = SSL_SESSION_new();
+    if (!cipher || !new_session ||
+            SSL_SESSION_set1_master_key(new_session, qkd_key.bytes,
+                NRF_QKDN_KEY_SIZE) != 1 ||
+            SSL_SESSION_set_cipher(new_session, cipher) != 1 ||
+            SSL_SESSION_set_protocol_version(new_session, TLS1_3_VERSION) != 1) {
+        ogs_error("[QKDN-PSK] NRF could not construct TLS 1.3 PSK session");
+        SSL_SESSION_free(new_session);
+        nrf_qkdn_key_clear(&qkd_key);
+        OPENSSL_cleanse(key_id, sizeof(key_id));
+        return 0;
+    }
+    *session = new_session;
+    nrf_qkdn_key_clear(&qkd_key);
+    OPENSSL_cleanse(key_id, sizeof(key_id));
+    return 1;
+}
+#endif
+
 static int client_notify_cb(
         int status, ogs_sbi_response_t *response, void *data);
 
@@ -26,6 +102,9 @@ int nrf_sbi_open(void)
 {
     ogs_sbi_nf_instance_t *nf_instance = NULL;
     ogs_sbi_nf_service_t *service = NULL;
+#ifdef OPEN5GS_QKDN_SBI
+    ogs_sbi_server_t *server = NULL;
+#endif
 
     /* Initialize SELF NF instance */
     nf_instance = ogs_sbi_self()->nf_instance;
@@ -49,6 +128,18 @@ int nrf_sbi_open(void)
         ogs_sbi_nf_service_add_version(
                 service, OGS_SBI_API_V1, OGS_SBI_API_V1_0_0, NULL);
     }
+
+#ifdef OPEN5GS_QKDN_SBI
+    if (getenv("NRF_QKDN_DEC_KEYS_URL")) {
+        ogs_list_for_each(&ogs_sbi_self()->server_list, server) {
+            if (server->scheme == OpenAPI_uri_scheme_https) {
+                server->tls13_psk_server_cb = nrf_qkdn_psk_server_callback;
+                ogs_info("[QKDN-PSK] NRF enabled external PSK callback "
+                        "on HTTPS SBI server");
+            }
+        }
+    }
+#endif
 
     if (ogs_sbi_server_start_all(ogs_sbi_server_handler) != OGS_OK)
         return OGS_ERROR;

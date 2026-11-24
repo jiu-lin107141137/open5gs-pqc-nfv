@@ -20,8 +20,9 @@ def test_docker_isolation_and_preserved_channel_settings(tmp_path, monkeypatch):
     assert json.dumps(config, sort_keys=True) == original
     assert captured['links'] == config['links']
     assert captured['km'] == config['km']
-    assert captured['controller']['host'] == 'manager'
-    assert [n['host'] for n in captured['nodes']] == ['node-a', 'node-b', 'node-c']
+    assert captured['controller']['host'] == 'manager.qkdn.test'
+    assert [n['host'] for n in captured['nodes']] == [
+        'node-a.qkdn.test', 'node-b.qkdn.test', 'node-c.qkdn.test']
     for name in ('manager', 'node-a', 'node-b', 'node-c'):
         service = compose['services'][name]
         assert service['volumes'][1] == name+'-state:/state'
@@ -29,6 +30,7 @@ def test_docker_isolation_and_preserved_channel_settings(tmp_path, monkeypatch):
         assert 'network_mode' not in service
         assert 'authority' not in str(service)
         assert not service.get('privileged')
+        assert service['networks']['qkdn']['aliases'] == [name+'.qkdn.test']
     assert compose['services']['manager']['ports'] == ['127.0.0.1:18767:18080']
     assert compose['services']['sae-sae-a']['profiles'] == ['clients']
     assert 'http-request set-header Host' in (root/'dashboard.conf').read_text()

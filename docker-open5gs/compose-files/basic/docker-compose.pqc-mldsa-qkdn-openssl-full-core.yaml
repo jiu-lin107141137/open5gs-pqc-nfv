@@ -1,0 +1,71 @@
+# Full-core QKDN SBI pilot using OpenSSL 3.5 external PSK callbacks.
+# Run with the regular core's remaining NFs; AMF and NRF join its open5gs SBI network.
+name: open5gs-qkdn-pilot
+
+services:
+  nrf:
+    image: nrf:v2.7.6-pqc-mldsa-hardened
+    build:
+      context: ../../images/nrf
+      dockerfile: Dockerfile.pqc-mldsa-hardened
+    command: ["-c", "/etc/open5gs/custom/nrf.yaml"]
+    volumes:
+      - ../../configs/basic/nrf.yaml:/etc/open5gs/custom/nrf.yaml:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_SAE_B_BUNDLE:?Set QKDN_SAE_B_BUNDLE}:/opt/qkdn/sae-b:ro
+    environment:
+      NRF_QKDN_DEC_KEYS_URL: https://node-b.qkdn.test:19612/api/v1/keys/SAE-A/dec_keys
+      NRF_QKDN_PKI_DIR: /opt/qkdn/sae-b/pki
+      NRF_QKDN_SAE_ID: SAE-B
+    networks:
+      sbi:
+        aliases:
+          - nrf.open5gs.org
+      qkdn:
+        aliases:
+          - nrf-qkdn-pilot
+    restart: unless-stopped
+
+  amf:
+    image: amf:v2.7.6-pqc-mldsa-qkdn-openssl
+    build:
+      context: ../../images/amf
+      dockerfile: Dockerfile.pqc-mldsa-qkdn
+    command: ["-c", "/etc/open5gs/custom/amf.yaml"]
+    volumes:
+      - ../../configs/basic/amf.yaml:/etc/open5gs/custom/amf.yaml:ro
+      - ${MLDSA_CERT_DIR:?Set MLDSA_CERT_DIR}:/etc/open5gs/tls:ro
+      - ${QKDN_NODE_A_BUNDLE:?Set QKDN_NODE_A_BUNDLE}:/opt/qkdn/node-a:ro
+      - ${QKDN_SAE_A_BUNDLE:?Set QKDN_SAE_A_BUNDLE}:/opt/qkdn/sae-a:ro
+      - qkdn-amf-node-a-state:/var/lib/qkdn
+    environment:
+      AMF_QKDN_STATUS_URL: https://node-a.qkdn.test:19611/api/v1/keys/SAE-B/status
+      AMF_QKDN_ENC_KEYS_URL: https://node-a.qkdn.test:19611/api/v1/keys
+      AMF_QKDN_PEER_SAE: SAE-B
+      AMF_QKDN_PSK_TARGET: nrf.open5gs.org
+      AMF_QKDN_PKI_DIR: /opt/qkdn/sae-a/pki
+      AMF_QKDN_SAE_ID: SAE-A
+      AMF_QKDN_RESOLVE: node-a.qkdn.test:19611:127.0.0.1
+      AMF_QKDN_TLS_GROUP: ${AMF_QKDN_TLS_GROUP:-X25519MLKEM768}
+      AMF_QKDN_TLS_DEBUG: ${AMF_QKDN_TLS_DEBUG:-0}
+    networks:
+      sbi:
+        aliases:
+          - amf.open5gs.org
+      qkdn:
+        aliases:
+          - node-a.qkdn.test
+    depends_on:
+      - nrf
+    restart: unless-stopped
+
+volumes:
+  qkdn-amf-node-a-state:
+
+networks:
+  sbi:
+    external: true
+    name: open5gs
+  qkdn:
+    external: true
+    name: ${QKDN_DOCKER_NETWORK:?Set QKDN_DOCKER_NETWORK to the QKDN deployment network name}

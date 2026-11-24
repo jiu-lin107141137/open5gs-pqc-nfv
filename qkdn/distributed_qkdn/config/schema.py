@@ -13,8 +13,10 @@ def load(path):
     path = Path(path).resolve()
     data = json.loads(path.read_text())
     required = {'version', 'pki', 'haproxy', 'controller', 'nodes', 'links'}
-    if not required <= set(data) or set(data) - required - {'km', 'saes', 'generation', 'dashboard', 'deployment'} or data['version'] != 1:
+    if not required <= set(data) or set(data) - required - {'km', 'saes', 'generation', 'dashboard', 'deployment', 'tls_profile'} or data['version'] != 1:
         raise ValueError('unsupported deployment schema')
+    if data.get('tls_profile', 'pqc') not in ('pqc', 'classical'):
+        raise ValueError("tls_profile must be 'pqc' or 'classical'")
     dashboard = dashboard_settings(data.get('dashboard', {}))
     policy(data.get('km', {}))
     settings(data.get('generation', {}), data.get('km', {}))

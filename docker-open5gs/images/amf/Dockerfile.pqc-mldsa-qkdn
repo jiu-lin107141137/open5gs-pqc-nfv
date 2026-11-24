@@ -1,0 +1,55 @@
+# Build QKDN's Python against the same Ubuntu/OpenSSL base as Open5GS. The
+# qkdn-simulation image is Ubuntu 24.04, while the Open5GS runtime is Ubuntu
+# 22.04; copying its interpreter would cross the glibc ABI boundary.
+ARG QKDN_PYTHON_VERSION=3.10.22
+
+FROM base-open5gs:v2.7.6-pqc-mldsa-hardened AS amf-builder
+
+FROM open5gs-pqc-deps:openssl35 AS qkdn-python-builder
+ARG QKDN_PYTHON_VERSION
+
+ENV PKG_CONFIG_PATH=/opt/openssl-pqc/lib64/pkgconfig:/opt/openssl-pqc/lib/pkgconfig \
+    CPPFLAGS=-I/opt/openssl-pqc/include \
+    LDFLAGS="-L/opt/openssl-pqc/lib64 -L/opt/openssl-pqc/lib -Wl,-rpath,/opt/openssl-pqc/lib64:/opt/openssl-pqc/lib"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential curl ca-certificates xz-utils \
+        zlib1g-dev libffi-dev libsqlite3-dev libbz2-dev liblzma-dev \
+        libreadline-dev uuid-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp/build
+RUN curl -fsSLO "https://www.python.org/ftp/python/${QKDN_PYTHON_VERSION}/Python-${QKDN_PYTHON_VERSION}.tar.xz" \
+    && echo "c61fe9b1a1a7ec2a0b0388e664187c378a5325a89e3606d220abf5bdfccb2543  Python-${QKDN_PYTHON_VERSION}.tar.xz" | sha256sum -c - \
+    && tar -xf "Python-${QKDN_PYTHON_VERSION}.tar.xz" \
+    && cd "Python-${QKDN_PYTHON_VERSION}" \
+    && ./configure --prefix=/opt/qkdn-python \
+        --with-openssl=/opt/openssl-pqc \
+        --with-openssl-rpath=auto \
+        --with-ensurepip=no \
+    && make -j2 \
+    && make install \
+    && /opt/qkdn-python/bin/python3 -c "import ssl, sqlite3; assert ssl.OPENSSL_VERSION_INFO >= (3, 5)"
+
+FROM amf:v2.7.6-pqc-mldsa-hardened
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        haproxy ca-certificates zlib1g libffi8 libsqlite3-0 libbz2-1.0 \
+        liblzma5 libreadline8 libuuid1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=qkdn-python-builder /opt/qkdn-python /opt/qkdn-python
+COPY --from=amf-builder /open5gs-mldsa/install/bin/open5gs-amfd /usr/local/bin/open5gs-amfd
+COPY docker-open5gs/images/amf/qkdn-amf-entrypoint.sh /usr/local/bin/qkdn-amf-entrypoint.sh
+
+RUN chmod 0755 /usr/local/bin/qkdn-amf-entrypoint.sh \
+    && /opt/qkdn-python/bin/python3 -c "import ssl, sqlite3; assert ssl.OPENSSL_VERSION_INFO >= (3, 5)"
+
+ENV QKDN_PYTHON=/opt/qkdn-python/bin/python3 \
+    QKDN_BUNDLE=/opt/qkdn/node-a \
+    QKDN_STATE_DIR=/var/lib/qkdn
+
+ENTRYPOINT ["/usr/local/bin/qkdn-amf-entrypoint.sh"]
+CMD ["-c", "/etc/open5gs/default/amf.yaml"]

@@ -20,6 +20,34 @@
 #include "sbi-path.h"
 #include "ngap-path.h"
 #include "metrics.h"
+#include "qkdn-client.h"
+
+#ifdef OPEN5GS_QKDN_SBI
+#include <stdlib.h>
+#include <string.h>
+
+static int amf_qkdn_psk_provider(
+        const char *target, char *identity, size_t identity_size,
+        unsigned char *key, size_t key_size)
+{
+    amf_qkdn_key_t qkd_key = {0};
+    int rv = OGS_ERROR;
+    (void)target;
+
+    if (!identity || identity_size < sizeof(qkd_key.key_id) ||
+            !key || key_size < sizeof(qkd_key.bytes))
+        return OGS_ERROR;
+    if (amf_qkdn_key_allocate(&qkd_key) != OGS_OK)
+        goto done;
+
+    memcpy(identity, qkd_key.key_id, sizeof(qkd_key.key_id));
+    memcpy(key, qkd_key.bytes, sizeof(qkd_key.bytes));
+    rv = OGS_OK;
+done:
+    amf_qkdn_key_clear(&qkd_key);
+    return rv;
+}
+#endif
 
 static ogs_thread_t *thread;
 static void amf_main(void *data);
@@ -38,6 +66,11 @@ int amf_initialize(void)
     ogs_sbi_context_init(OpenAPI_nf_type_AMF);
     amf_context_init();
 
+#ifdef OPEN5GS_QKDN_SBI
+    if (getenv("AMF_QKDN_ENC_KEYS_URL"))
+        ogs_sbi_client_set_qkd_psk_provider(amf_qkdn_psk_provider);
+#endif
+
     rv = ogs_log_config_domain(
             ogs_app()->logger.domain, ogs_app()->logger.level);
     if (rv != OGS_OK) return rv;
@@ -49,6 +82,9 @@ int amf_initialize(void)
     if (rv != OGS_OK) return rv;
 
     rv = amf_context_parse_config();
+    if (rv != OGS_OK) return rv;
+
+    rv = amf_qkdn_status_check();
     if (rv != OGS_OK) return rv;
 
     rv = amf_context_nf_info();

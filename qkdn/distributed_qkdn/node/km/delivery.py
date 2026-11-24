@@ -171,7 +171,7 @@ class Delivery:
                 self.store._expire()
                 selected = None
                 for link in links:
-                    rows = self.store.db.execute("SELECT id,expires,bits FROM keys WHERE link=? AND bits BETWEEN 8 AND 256 "
+                    rows = self.store.db.execute("SELECT id,expires,bits FROM keys WHERE link=? AND bits BETWEEN 8 AND 4096 "
                         "AND state='available' AND expires>? ORDER BY created,id LIMIT ?",
                         (link['id'], time.time()+delivery_window(self.store.policy)+1, 512)).fetchall()
                     rows=select(rows,number*size)

@@ -19,6 +19,7 @@ libnrf_sources = files('''
     context.c
     event.c
     timer.c
+    qkdn-client.c
 
     nnrf-handler.c
     nnrf-build.c

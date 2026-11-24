@@ -1,0 +1,62 @@
+# UERANSIM and WebUI for the running QKDN-enabled full core.
+# The gNB reaches the AMF over the existing Docker bridge, so no host SCTP
+# DNAT mapping is needed.
+name: qkdn-ueransim
+
+services:
+  webui:
+    image: webui:${OPEN5GS_VERSION:-v2.7.6}
+    build:
+      context: ../../images/webui
+      args:
+        OPEN5GS_VERSION: ${OPEN5GS_VERSION:-v2.7.6}
+        NODE_VERSION: ${NODE_VERSION:-20}
+    environment:
+      DB_URI: mongodb://db.open5gs.org/open5gs
+      PORT: "9999"
+      HOSTNAME: 0.0.0.0
+      NODE_ENV: dev
+    command: ["run", "dev"]
+    ports:
+      - "127.0.0.1:9999:9999/tcp"
+    networks:
+      - open5gs
+    restart: unless-stopped
+
+  gnb:
+    image: ueransim:v3.2.7
+    build:
+      context: ../../images/ueransim
+      dockerfile: Dockerfile
+    command: ["-c", "/UERANSIM/config/gnb.yaml"]
+    entrypoint: ["/UERANSIM/build/nr-gnb"]
+    volumes:
+      - ../../configs/internal/ueransim/gnb.yaml:/UERANSIM/config/gnb.yaml:ro
+    networks:
+      open5gs:
+        aliases:
+          - gnb.ueransim.org
+    restart: unless-stopped
+
+  ue:
+    image: ueransim:v3.2.7
+    build:
+      context: ../../images/ueransim
+      dockerfile: Dockerfile
+    command: ["-c", "/UERANSIM/config/ue.yaml"]
+    entrypoint: ["/UERANSIM/build/nr-ue"]
+    volumes:
+      - ../../configs/internal/ueransim/ue.yaml:/UERANSIM/config/ue.yaml:ro
+    networks:
+      - open5gs
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      - gnb
+    restart: unless-stopped
+
+networks:
+  open5gs:
+    external: true
+    name: open5gs

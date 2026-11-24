@@ -18,6 +18,9 @@
  */
 
 #include "ogs-sbi.h"
+#ifdef OPEN5GS_QKDN_SBI
+#include "qkdn-client.h"
+#endif
 
 int __ogs_sbi_domain;
 static ogs_sbi_context_t self;
@@ -48,6 +51,10 @@ void ogs_sbi_context_init(OpenAPI_nf_type_e nf_type)
     ogs_sbi_message_init(ogs_app()->pool.message, ogs_app()->pool.message);
     ogs_sbi_server_init(ogs_app()->pool.event, ogs_app()->pool.event);
     ogs_sbi_client_init(ogs_app()->pool.event, ogs_app()->pool.event);
+#ifdef OPEN5GS_QKDN_SBI
+    if (getenv("OPEN5GS_QKDN_KEYS_URL") && getenv("OPEN5GS_QKDN_PEER_MAP"))
+        ogs_sbi_client_set_qkd_psk_provider(ogs_sbi_qkd_psk_provider);
+#endif
 
     ogs_list_init(&self.nf_instance_list);
     ogs_pool_init(&nf_instance_pool, ogs_app()->pool.nf);

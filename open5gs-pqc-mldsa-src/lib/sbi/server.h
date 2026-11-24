@@ -30,6 +30,11 @@ extern "C" {
 
 #include <openssl/ssl.h>
 #include <openssl/err.h>
+#include <stddef.h>
+
+typedef int (*ogs_sbi_tls13_psk_server_cb_f)(
+        SSL *ssl, const unsigned char *identity, size_t identity_len,
+        SSL_SESSION **session);
 
 typedef struct ogs_sbi_stream_s ogs_sbi_stream_t;
 
@@ -46,6 +51,10 @@ typedef struct ogs_sbi_server_s {
     char *verify_client_cacert;
 
     SSL_CTX *ssl_ctx;
+
+    /* Protected by the nghttp2 TLS accept worker's global mutex. */
+    unsigned int tls_handshakes;
+    ogs_sbi_tls13_psk_server_cb_f tls13_psk_server_cb;
 
     int (*cb)(ogs_sbi_request_t *request, void *data);
     ogs_list_t      session_list;

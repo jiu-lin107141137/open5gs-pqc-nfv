@@ -1,0 +1,5 @@
+# API-only pilot: this WSL host cannot currently program the SCTP DNAT rule.
+# Keep AMF's internal N2 listener, but do not publish SCTP 38412 on the host.
+services:
+  amf:
+    ports: !reset []

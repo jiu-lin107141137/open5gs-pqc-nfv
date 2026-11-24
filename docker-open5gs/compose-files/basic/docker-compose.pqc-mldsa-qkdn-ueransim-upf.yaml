@@ -1,0 +1,11 @@
+# Use the internal UERANSIM UPF config for a gNB on the same Docker network.
+# It omits the host-facing GTP-U advertise address used by the basic topology.
+services:
+  upf:
+    configs:
+      - source: ueransim_upf_config
+        target: /etc/open5gs/custom/upf.yaml
+
+configs:
+  ueransim_upf_config:
+    file: ../../configs/internal/ueransim/upf.yaml

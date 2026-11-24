@@ -1,0 +1,11 @@
+{
+  "nrf.open5gs.org": "SAE-NRF",
+  "amf.open5gs.org": "SAE-AMF",
+  "smf.open5gs.org": "SAE-SMF",
+  "ausf.open5gs.org": "SAE-AUSF",
+  "udm.open5gs.org": "SAE-UDM",
+  "udr.open5gs.org": "SAE-UDR",
+  "pcf.open5gs.org": "SAE-PCF",
+  "nssf.open5gs.org": "SAE-NSSF",
+  "bsf.open5gs.org": "SAE-BSF"
+}

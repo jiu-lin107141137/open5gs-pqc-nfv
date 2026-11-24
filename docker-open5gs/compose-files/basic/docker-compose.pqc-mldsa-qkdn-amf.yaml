@@ -1,0 +1,32 @@
+# Overlay after the PQC ML-DSA certificate and hardened image overlays for the AMF + local QKDN-node pilot.
+# Build qkdn-simulation:local first and prepare a node-A deployment bundle.
+services:
+  amf:
+    image: amf:v2.7.6-pqc-mldsa-qkdn-openssl
+    build:
+      context: ../../..
+      dockerfile: docker-open5gs/images/amf/Dockerfile.pqc-mldsa-qkdn
+    volumes:
+      - ${QKDN_NODE_A_BUNDLE:?Set QKDN_NODE_A_BUNDLE}:/opt/qkdn/node-a:ro
+      - ${QKDN_SAE_A_BUNDLE:?Set QKDN_SAE_A_BUNDLE}:/opt/qkdn/sae-a:ro
+      - qkdn-amf-node-a-state:/var/lib/qkdn
+    environment:
+      AMF_QKDN_STATUS_URL: https://node-a.qkdn.test:19611/api/v1/keys/SAE-B/status
+      AMF_QKDN_ENC_KEYS_URL: https://node-a.qkdn.test:19611/api/v1/keys
+      AMF_QKDN_PEER_SAE: SAE-B
+      AMF_QKDN_PSK_TARGET: nrf.open5gs.org
+      AMF_QKDN_PKI_DIR: /opt/qkdn/sae-a/pki
+      AMF_QKDN_SAE_ID: SAE-A
+      AMF_QKDN_RESOLVE: node-a.qkdn.test:19611:127.0.0.1
+    networks:
+      qkdn:
+        aliases:
+          - node-a.qkdn.test
+
+volumes:
+  qkdn-amf-node-a-state:
+
+networks:
+  qkdn:
+    external: true
+    name: ${QKDN_DOCKER_NETWORK:?Set QKDN_DOCKER_NETWORK to the QKDN deployment network name}

@@ -18,10 +18,19 @@
  */
 
 #include "ogs-sbi.h"
+#ifdef OPEN5GS_QKDN_SBI
+#include "qkdn-client.h"
+#endif
 #include "yuarel.h"
 
 #include <netinet/tcp.h>
 #include <nghttp2/nghttp2.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TLS_ACCEPT_WORKERS 4
+#define TLS_ACCEPT_QUEUE_SIZE 64
 
 #define USE_SEND_DATA_WITH_NO_COPY 1
 
@@ -84,6 +93,11 @@ typedef struct ogs_sbi_session_s {
 
     struct h2_settings      settings;
     SSL*                    ssl;
+    bool                    tls_accept_pending;
+    int                     tls_accept_result;
+    int                     tls_accept_error;
+    char                    tls_accept_error_text[256];
+    struct ogs_sbi_session_s *tls_completion_next;
 } ogs_sbi_session_t;
 
 typedef struct ogs_sbi_stream_s {
@@ -105,6 +119,9 @@ static void stream_remove(ogs_sbi_stream_t *stream);
 
 static void accept_handler(short when, ogs_socket_t fd, void *data);
 static void recv_handler(short when, ogs_socket_t fd, void *data);
+static void tls_completion_handler(short when, ogs_socket_t fd, void *data);
+static void tls_accept_worker(void *data);
+static void session_activate(ogs_sbi_session_t *sbi_sess);
 
 static int session_set_callbacks(ogs_sbi_session_t *sbi_sess);
 static int session_send_preface(ogs_sbi_session_t *sbi_sess);
@@ -115,16 +132,155 @@ static void session_write_to_buffer(
 static OGS_POOL(session_pool, ogs_sbi_session_t);
 static OGS_POOL(stream_pool, ogs_sbi_stream_t);
 
+static ogs_queue_t *tls_accept_queue;
+static ogs_thread_t *tls_accept_threads[TLS_ACCEPT_WORKERS];
+static ogs_thread_mutex_t tls_accept_mutex;
+static ogs_thread_cond_t tls_accept_cond;
+static ogs_socket_t tls_notify_fd[2] = { INVALID_SOCKET, INVALID_SOCKET };
+static ogs_poll_t *tls_notify_poll;
+static ogs_sbi_session_t *tls_completion_head;
+static ogs_sbi_session_t *tls_completion_tail;
+
 static void server_init(int num_of_session_pool, int num_of_stream_pool)
 {
+    int i;
+    int rv;
+
     ogs_pool_init(&session_pool, num_of_session_pool);
     ogs_pool_init(&stream_pool, num_of_stream_pool);
+
+    ogs_thread_mutex_init(&tls_accept_mutex);
+    ogs_thread_cond_init(&tls_accept_cond);
+    tls_accept_queue = ogs_queue_create(TLS_ACCEPT_QUEUE_SIZE);
+    ogs_assert(tls_accept_queue);
+
+    rv = ogs_socketpair(AF_SOCKPAIR, SOCK_STREAM, 0, tls_notify_fd);
+    ogs_assert(rv == OGS_OK);
+    rv = ogs_nonblocking(tls_notify_fd[0]);
+    ogs_assert(rv == OGS_OK);
+    rv = ogs_nonblocking(tls_notify_fd[1]);
+    ogs_assert(rv == OGS_OK);
+    tls_notify_poll = ogs_pollset_add(ogs_app()->pollset, OGS_POLLIN,
+            tls_notify_fd[0], tls_completion_handler, NULL);
+    ogs_assert(tls_notify_poll);
+
+    for (i = 0; i < TLS_ACCEPT_WORKERS; i++) {
+        tls_accept_threads[i] = ogs_thread_create(tls_accept_worker, NULL);
+        ogs_assert(tls_accept_threads[i]);
+    }
 }
 
 static void server_final(void)
 {
+    int i;
+
+    if (tls_accept_queue) {
+        ogs_queue_term(tls_accept_queue);
+        for (i = 0; i < TLS_ACCEPT_WORKERS; i++) {
+            if (tls_accept_threads[i]) {
+                ogs_thread_destroy(tls_accept_threads[i]);
+                tls_accept_threads[i] = NULL;
+            }
+        }
+        ogs_queue_destroy(tls_accept_queue);
+        tls_accept_queue = NULL;
+    }
+
+    if (tls_notify_poll) {
+        ogs_pollset_remove(tls_notify_poll);
+        tls_notify_poll = NULL;
+    }
+    if (tls_notify_fd[0] != INVALID_SOCKET) {
+        ogs_closesocket(tls_notify_fd[0]);
+        tls_notify_fd[0] = INVALID_SOCKET;
+    }
+    if (tls_notify_fd[1] != INVALID_SOCKET) {
+        ogs_closesocket(tls_notify_fd[1]);
+        tls_notify_fd[1] = INVALID_SOCKET;
+    }
+    ogs_thread_cond_destroy(&tls_accept_cond);
+    ogs_thread_mutex_destroy(&tls_accept_mutex);
+
     ogs_pool_final(&stream_pool);
     ogs_pool_final(&session_pool);
+}
+
+static void tls_accept_worker(void *data)
+{
+    ogs_sbi_session_t *sbi_sess = NULL;
+    int rv;
+    char notify = 1;
+    (void)data;
+
+    for (;;) {
+        rv = ogs_queue_pop(tls_accept_queue, (void **)&sbi_sess);
+        if (rv == OGS_DONE)
+            break;
+        if (rv != OGS_OK)
+            continue;
+
+        SSL_set_fd(sbi_sess->ssl, sbi_sess->sock->fd);
+        SSL_set_accept_state(sbi_sess->ssl);
+        sbi_sess->tls_accept_result = SSL_accept(sbi_sess->ssl);
+        if (sbi_sess->tls_accept_result <= 0) {
+            const char *error_text;
+            sbi_sess->tls_accept_error = SSL_get_error(
+                    sbi_sess->ssl, sbi_sess->tls_accept_result);
+            error_text = ERR_error_string(ERR_get_error(), NULL);
+            snprintf(sbi_sess->tls_accept_error_text,
+                    sizeof(sbi_sess->tls_accept_error_text), "%s",
+                    error_text ? error_text : "unknown TLS error");
+        }
+
+        ogs_thread_mutex_lock(&tls_accept_mutex);
+        sbi_sess->tls_completion_next = NULL;
+        if (tls_completion_tail)
+            tls_completion_tail->tls_completion_next = sbi_sess;
+        else
+            tls_completion_head = sbi_sess;
+        tls_completion_tail = sbi_sess;
+        ogs_assert(sbi_sess->server->tls_handshakes > 0);
+        sbi_sess->server->tls_handshakes--;
+        ogs_thread_cond_broadcast(&tls_accept_cond);
+        ogs_thread_mutex_unlock(&tls_accept_mutex);
+
+        /* A full socket already has a pending notification; completion state
+         * remains queued and the poll callback drains it in one batch. */
+        (void)ogs_send(tls_notify_fd[1], &notify, sizeof(notify), 0);
+    }
+}
+
+static void tls_completion_handler(short when, ogs_socket_t fd, void *data)
+{
+    char buf[256];
+    ssize_t n;
+    ogs_sbi_session_t *ready = NULL, *next = NULL;
+
+    ogs_assert(when == OGS_POLLIN);
+    (void)data;
+    do {
+        n = ogs_recv(fd, buf, sizeof(buf), 0);
+    } while (n > 0);
+
+    ogs_thread_mutex_lock(&tls_accept_mutex);
+    ready = tls_completion_head;
+    tls_completion_head = tls_completion_tail = NULL;
+    ogs_thread_mutex_unlock(&tls_accept_mutex);
+
+    while (ready) {
+        next = ready->tls_completion_next;
+        ready->tls_completion_next = NULL;
+        if (ready->tls_accept_result <= 0) {
+            ogs_error("SBI TLS handshake failed [TLS error=%d, %s]",
+                    ready->tls_accept_error,
+                    ready->tls_accept_error_text[0] ?
+                        ready->tls_accept_error_text : "no TLS error detail");
+            session_remove(ready);
+        } else {
+            session_activate(ready);
+        }
+        ready = next;
+    }
 }
 
 #ifndef OPENSSL_NO_NEXTPROTONEG
@@ -244,19 +400,22 @@ static SSL_CTX *create_ssl_ctx(
     SSL_CTX_set_options(ssl_ctx, ssl_opts);
 
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-   // if (SSL_CTX_set1_curves_list(ssl_ctx, "P-256") != 1) {
-    if (SSL_CTX_set1_groups_list(ssl_ctx, "X25519MLKEM768") != 1) {
-	ogs_error("Failed to configure PQC TLS group:: %s", ERR_error_string(ERR_get_error(), NULL));
+    const char *groups = getenv("OPEN5GS_TLS_GROUP");
+    const char *sigalgs = getenv("OPEN5GS_TLS_SIGALGS");
+    if (!groups || !groups[0]) groups = "X25519MLKEM768";
+    if (strcmp(groups, "default") != 0 &&
+            SSL_CTX_set1_groups_list(ssl_ctx, groups) != 1) {
+	ogs_error("Failed to configure TLS group '%s': %s", groups, ERR_error_string(ERR_get_error(), NULL));
         return NULL;
     }
 
-    /* Restrict TLS handshake signatures to ML-DSA-65 */
-    if (SSL_CTX_set1_sigalgs_list(ssl_ctx, "mldsa65") != 1) {
-        ogs_error("Failed to configure ML-DSA-65 TLS signatures: %s",
+    if (!sigalgs || !sigalgs[0]) sigalgs = "mldsa65";
+    if (strcmp(sigalgs, "default") != 0 &&
+            SSL_CTX_set1_sigalgs_list(ssl_ctx, sigalgs) != 1) {
+        ogs_error("Failed to configure TLS signature algorithms '%s': %s", sigalgs,
                   ERR_error_string(ERR_get_error(), NULL));
         return NULL;
     }
-
 #endif /* !(OPENSSL_VERSION_NUMBER >= 0x30000000L) */
 
     SSL_CTX_set_mode(ssl_ctx, SSL_MODE_AUTO_RETRY);
@@ -344,6 +503,12 @@ static int server_start(ogs_sbi_server_t *server,
     addr = server->node.addr;
     ogs_assert(addr);
 
+#ifdef OPEN5GS_QKDN_SBI
+    if (getenv("OPEN5GS_QKDN_KEYS_URL") &&
+            getenv("OPEN5GS_QKDN_PEER_MAP"))
+        server->tls13_psk_server_cb = ogs_sbi_qkd_psk_server_callback;
+#endif
+
     /* Create SSL CTX */
     if (server->scheme == OpenAPI_uri_scheme_https) {
 
@@ -353,6 +518,21 @@ static int server_start(ogs_sbi_server_t *server,
             ogs_error("Cannot create SSL CTX");
             return OGS_ERROR;
         }
+
+#ifdef OPEN5GS_QKDN_SBI
+        if (server->tls13_psk_server_cb) {
+            if (SSL_CTX_set_ciphersuites(server->ssl_ctx,
+                        "TLS_AES_128_GCM_SHA256") != 1) {
+                ogs_error("Could not configure TLS 1.3 QKD PSK cipher: %s",
+                        ERR_error_string(ERR_get_error(), NULL));
+                SSL_CTX_free(server->ssl_ctx);
+                server->ssl_ctx = NULL;
+                return OGS_ERROR;
+            }
+            SSL_CTX_set_psk_find_session_callback(server->ssl_ctx,
+                    server->tls13_psk_server_cb);
+        }
+#endif
 
         if (server->verify_client_cacert) {
             char *context = NULL;
@@ -464,6 +644,9 @@ static void server_graceful_shutdown(ogs_sbi_server_t *server)
 
     /* Iterate over all active sessions in the server. */
     ogs_list_for_each_safe(&server->session_list, next_sbi_sess, sbi_sess) {
+        /* A worker has not initialized HTTP/2 state until TLS completes. */
+        if (!sbi_sess->session)
+            continue;
         /* Submit a GOAWAY frame using the last stream ID. */
         rv = nghttp2_submit_goaway(sbi_sess->session,
                                    NGHTTP2_FLAG_NONE,
@@ -484,11 +667,12 @@ static void server_graceful_shutdown(ogs_sbi_server_t *server)
 
 static void server_stop(ogs_sbi_server_t *server)
 {
-    ogs_assert(server);
+    ogs_sbi_session_t *sbi_sess = NULL;
+    ogs_sbi_session_t *previous = NULL;
+    ogs_sbi_session_t *current = NULL;
+    ogs_sbi_session_t *next = NULL;
 
-    /* Free SSL CTX */
-    if (server->ssl_ctx)
-        SSL_CTX_free(server->ssl_ctx);
+    ogs_assert(server);
 
     if (server->node.poll)
         ogs_pollset_remove(server->node.poll);
@@ -496,7 +680,42 @@ static void server_stop(ogs_sbi_server_t *server)
     if (server->node.sock)
         ogs_sock_destroy(server->node.sock);
 
+    /* Unblock in-flight SSL_accept() calls before freeing their sessions. */
+    ogs_list_for_each(&server->session_list, sbi_sess) {
+        if (sbi_sess->tls_accept_pending)
+            (void)shutdown(sbi_sess->sock->fd, SHUT_RDWR);
+    }
+    ogs_thread_mutex_lock(&tls_accept_mutex);
+    while (server->tls_handshakes > 0)
+        ogs_thread_cond_wait(&tls_accept_cond, &tls_accept_mutex);
+
+    /* Drop completed-worker references before session_remove_all() frees the
+     * associated session objects. */
+    current = tls_completion_head;
+    while (current) {
+        next = current->tls_completion_next;
+        if (current->server == server) {
+            if (previous)
+                previous->tls_completion_next = next;
+            else
+                tls_completion_head = next;
+            if (tls_completion_tail == current)
+                tls_completion_tail = previous;
+            current->tls_completion_next = NULL;
+        } else {
+            previous = current;
+        }
+        current = next;
+    }
+    ogs_thread_mutex_unlock(&tls_accept_mutex);
+
     session_remove_all(server);
+
+    /* SSL objects held references to this context until just above. */
+    if (server->ssl_ctx) {
+        SSL_CTX_free(server->ssl_ctx);
+        server->ssl_ctx = NULL;
+    }
 }
 
 static void add_header(nghttp2_nv *nv, const char *key, const char *value)
@@ -904,7 +1123,8 @@ static void session_remove(ogs_sbi_session_t *sbi_sess)
         SSL_free(sbi_sess->ssl);
 
     stream_remove_all(sbi_sess);
-    nghttp2_session_del(sbi_sess->session);
+    if (sbi_sess->session)
+        nghttp2_session_del(sbi_sess->session);
 
     if (sbi_sess->poll.read)
         ogs_pollset_remove(sbi_sess->poll.read);
@@ -944,6 +1164,8 @@ static void accept_handler(short when, ogs_socket_t fd, void *data)
     ogs_sock_t *new = NULL;
 
     int on;
+    int rv;
+    int timeout_rv;
 
     ogs_assert(data);
     ogs_assert(fd != INVALID_SOCKET);
@@ -968,16 +1190,88 @@ static void accept_handler(short when, ogs_socket_t fd, void *data)
     sbi_sess = session_add(server, new);
     ogs_assert(sbi_sess);
 
-    if (sbi_sess->ssl) {
-        int err;
-        SSL_set_fd(sbi_sess->ssl, new->fd);
-        SSL_set_accept_state(sbi_sess->ssl);
-        err = SSL_accept(sbi_sess->ssl);
-        if (err <= 0) {
-            ogs_error("SSL_accept failed [%s]", ERR_error_string(ERR_get_error(), NULL));
+    if (sbi_sess->ssl && server->tls13_psk_server_cb) {
+#if defined(_WIN32)
+        DWORD handshake_timeout_ms = 8000;
+        timeout_rv = setsockopt(new->fd, SOL_SOCKET, SO_RCVTIMEO,
+                (const char *)&handshake_timeout_ms,
+                sizeof(handshake_timeout_ms));
+        if (timeout_rv == 0)
+            timeout_rv = setsockopt(new->fd, SOL_SOCKET, SO_SNDTIMEO,
+                (const char *)&handshake_timeout_ms,
+                sizeof(handshake_timeout_ms));
+#else
+        struct timeval handshake_timeout = { 8, 0 };
+        timeout_rv = setsockopt(new->fd, SOL_SOCKET, SO_RCVTIMEO,
+                &handshake_timeout, sizeof(handshake_timeout));
+        if (timeout_rv == 0)
+            timeout_rv = setsockopt(new->fd, SOL_SOCKET, SO_SNDTIMEO,
+                &handshake_timeout, sizeof(handshake_timeout));
+#endif
+        if (timeout_rv != 0) {
+            ogs_log_message(OGS_LOG_ERROR, ogs_socket_errno,
+                    "Could not bound SBI TLS handshake time");
             session_remove(sbi_sess);
             return;
         }
+        sbi_sess->tls_accept_pending = true;
+        ogs_thread_mutex_lock(&tls_accept_mutex);
+        server->tls_handshakes++;
+        ogs_thread_mutex_unlock(&tls_accept_mutex);
+
+        rv = ogs_queue_trypush(tls_accept_queue, sbi_sess);
+        if (rv != OGS_OK) {
+            ogs_thread_mutex_lock(&tls_accept_mutex);
+            ogs_assert(server->tls_handshakes > 0);
+            server->tls_handshakes--;
+            ogs_thread_cond_broadcast(&tls_accept_cond);
+            ogs_thread_mutex_unlock(&tls_accept_mutex);
+            sbi_sess->tls_accept_pending = false;
+            ogs_warn("SBI TLS handshake queue is full; rejecting connection");
+            session_remove(sbi_sess);
+        }
+        return;
+    }
+
+    if (sbi_sess->ssl) {
+        SSL_set_fd(sbi_sess->ssl, sbi_sess->sock->fd);
+        SSL_set_accept_state(sbi_sess->ssl);
+        sbi_sess->tls_accept_result = SSL_accept(sbi_sess->ssl);
+        if (sbi_sess->tls_accept_result <= 0) {
+            ogs_error("SSL_accept failed [%s]",
+                    ERR_error_string(ERR_get_error(), NULL));
+            session_remove(sbi_sess);
+            return;
+        }
+    }
+
+    session_activate(sbi_sess);
+}
+
+static void session_activate(ogs_sbi_session_t *sbi_sess)
+{
+    ogs_sock_t *new = sbi_sess->sock;
+
+    if (sbi_sess->ssl && sbi_sess->tls_accept_result <= 0) {
+        ogs_error("SBI TLS handshake failed");
+        session_remove(sbi_sess);
+        return;
+    }
+
+    if (sbi_sess->ssl) {
+#if defined(_WIN32)
+        DWORD no_timeout = 0;
+        (void)setsockopt(new->fd, SOL_SOCKET, SO_RCVTIMEO,
+                (const char *)&no_timeout, sizeof(no_timeout));
+        (void)setsockopt(new->fd, SOL_SOCKET, SO_SNDTIMEO,
+                (const char *)&no_timeout, sizeof(no_timeout));
+#else
+        struct timeval no_timeout = { 0, 0 };
+        (void)setsockopt(new->fd, SOL_SOCKET, SO_RCVTIMEO,
+                &no_timeout, sizeof(no_timeout));
+        (void)setsockopt(new->fd, SOL_SOCKET, SO_SNDTIMEO,
+                &no_timeout, sizeof(no_timeout));
+#endif
     }
 
     sbi_sess->poll.read = ogs_pollset_add(ogs_app()->pollset,

@@ -24,6 +24,8 @@
 #ifndef OGS_SBI_CLIENT_H
 #define OGS_SBI_CLIENT_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -74,6 +76,15 @@ extern "C" {
 
 typedef int (*ogs_sbi_client_cb_f)(
         int status, ogs_sbi_response_t *response, void *data);
+
+#ifdef OPEN5GS_QKDN_SBI
+typedef int (*ogs_sbi_qkd_psk_provider_f)(
+        const char *target, char *identity, size_t identity_size,
+        unsigned char *key, size_t key_size);
+
+void ogs_sbi_client_set_qkd_psk_provider(
+        ogs_sbi_qkd_psk_provider_f provider);
+#endif
 
 typedef struct ogs_sbi_client_s {
     ogs_lnode_t lnode;

@@ -13,6 +13,7 @@ def identity(config, principal, server, allowed_peers=None):
     names = names if allowed_peers is None else allowed_peers
     peers = {name: pki / (manifest[name] + '.crt') for name in names}
     stem = manifest[principal]
-    return TLSIdentity(pki / (stem + '.crt'), pki / (stem + '.key'), pki / 'ca.crt', peers, server)
+    return TLSIdentity(pki / (stem + '.crt'), pki / (stem + '.key'), pki / 'ca.crt', peers, server,
+                       config.get('tls_profile', 'pqc'))
 
 

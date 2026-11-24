@@ -278,6 +278,27 @@ def test_split_tail_is_identical_reusable_and_combines_without_loss(pair):
     assert fragments[0][:2]==fragments[1][:2]
     second=a.ksa.get_keys('alice','bob',1,264)
     assert b.ksa.retrieve_keys('bob','alice',[second['keys'][0]['key_ID']])==second
+
+
+def test_direct_delivery_splits_1024_bit_qkd_round_rows(pair):
+    """Large per-round pool rows remain deliverable as smaller ETSI keys."""
+    _,a,b=pair
+    for km,peer in ((a,'B'),(b,'A')):
+        km.store.begin_round('AB','round-1024')
+        km.store.ingest('AB','round-1024',bytes(range(128)),{})
+        km.store.prepare('AB','round-1024',peer,km.store.proof('round-1024'))
+        km.store.activate('AB','round-1024',peer)
+
+    first=a.ksa.get_keys('alice','bob',1,256)
+    assert b.ksa.retrieve_keys('bob','alice',[first['keys'][0]['key_ID']])==first
+    for km in (a,b):
+        available=km.store.db.execute("SELECT bits FROM keys WHERE state='available'").fetchall()
+        assert [row['bits'] for row in available]==[768]
+
+    remaining=a.ksa.get_keys('alice','bob',3,256)
+    assert b.ksa.retrieve_keys('bob','alice',[key['key_ID'] for key in remaining['keys']])==remaining
+    assert a.store.pool_status('AB')['available_bits']==0
+    assert b.store.pool_status('AB')['available_bits']==0
     for km in (a,b):
         assert km.store.pool_status('AB')['available_bits']==initial-128-264
         assert km.store.db.execute("SELECT sum(length(material)*8) FROM keys WHERE state='available'").fetchone()[0]==120

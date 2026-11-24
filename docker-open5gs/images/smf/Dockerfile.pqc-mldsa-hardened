@@ -4,7 +4,8 @@
 ARG OPEN5GS_VERSION="v2.7.6"
 ARG UBUNTU_VERSION="jammy"
 
-FROM base-open5gs:v2.7.6-pqc-mldsa-hardened AS builder
+ARG OPEN5GS_BUILDER_IMAGE=base-open5gs:v2.7.6-pqc-mldsa-hardened
+FROM ${OPEN5GS_BUILDER_IMAGE} AS builder
 
 FROM open5gs-pqc-runtime:noble
 
@@ -18,7 +19,6 @@ ARG DEBIAN_FRONTEND="noninteractive"
 COPY --from=builder /open5gs-mldsa/install/bin/open5gs-smfd /usr/local/bin/open5gs-smfd
 COPY --from=builder /open5gs-mldsa/install/etc/open5gs/smf.yaml /etc/open5gs/default/smf.yaml
 COPY --from=builder /open5gs-mldsa/install/etc/freeDiameter/smf.conf /etc/freeDiameter/
-COPY --from=builder /open5gs-mldsa/install/lib/*/freeDiameter/ /open5gs-mldsa/install/lib/*/freeDiameter/
 COPY --from=builder /open5gs-mldsa/install/lib/*/libogscrypt.so.2 /open5gs-mldsa/install/lib/*/libogsproto.so.2 \
 /open5gs-mldsa/install/lib/*/libogscore.so.2 /open5gs-mldsa/install/lib/*/libogssbi.so.2 /open5gs-mldsa/install/lib/*/libogsapp.so.2 \
 /open5gs-mldsa/install/lib/*/libogssbi-openapi.so.2 /open5gs-mldsa/install/lib/*/libogsmetrics.so.2 \
