@@ -3,9 +3,10 @@
  * OGS_TLS_PROFILE selects one experimental profile:
  *   classical  X25519          + RSA-PSS certificates
  *   pqc        X25519MLKEM768  + ML-DSA-65 certificates
- *   qkd        X25519          + QKDN external PSK (ECDSA P-256 certificates
- *                                are only configured for non-PSK paths)
- *   pqc-qkd    X25519MLKEM768  + QKDN external PSK (ML-DSA-65 certificates
+ *   qkd        QKDN external PSK only, psk_ke (no (EC)DHE; ECDSA P-256
+ *                                certificates only for non-PSK paths; X25519
+ *                                is still offered in the ClientHello)
+ *   pqc-qkd    QKDN external PSK + X25519MLKEM768, psk_dhe_ke (ML-DSA-65 certificates
  *                                are only configured for non-PSK paths)
  * An invalid or empty OGS_TLS_PROFILE is rejected instead of falling back.
  *
@@ -62,5 +63,14 @@ static inline int ogs_tls_profile_is_qkd(void)
     const char *profile = getenv("OGS_TLS_PROFILE");
     return profile &&
         (strcmp(profile, "qkd") == 0 || strcmp(profile, "pqc-qkd") == 0);
+}
+
+/* True for the QKD-only profile: TLS 1.3 PSK key exchange mode psk_ke
+ * (connection keys derived from the QKDN PSK alone, no (EC)DHE). pqc-qkd
+ * keeps psk_dhe_ke with X25519MLKEM768. */
+static inline int ogs_tls_profile_psk_ke_only(void)
+{
+    const char *profile = getenv("OGS_TLS_PROFILE");
+    return profile && strcmp(profile, "qkd") == 0;
 }
 #endif

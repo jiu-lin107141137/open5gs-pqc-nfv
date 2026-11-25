@@ -899,24 +899,36 @@ static void pqc_tls_info_callback(const SSL *ssl, int where, int ret)
         return;
 
 #ifdef OPEN5GS_QKDN_SBI
-    group = SSL_group_to_name(ssl, SSL_get_negotiated_group(ssl));
+    {
+        int group_id = SSL_get_negotiated_group((SSL *)ssl);
+        /* psk_ke negotiates no (EC)DHE group at all. */
+        group = group_id ? SSL_group_to_name((SSL *)ssl, group_id) : "none";
+    }
 #else
     group = SSL_get0_group_name(ssl);
 #endif
 
     {
         const char *peer = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+        int psk = SSL_session_reused((SSL *)ssl);
+        int no_group = group && strcmp(group, "none") == 0;
+        const char *kex = psk ? (no_group ? "psk_ke" : "psk_dhe_ke") : "dhe";
 
         /* PSK=yes: the handshake was authenticated by an external PSK
-         * (TLS 1.3 reports it as a resumed session). Fields are appended
-         * after Cipher= so existing parsers of TLS/Group/Cipher still work. */
+         * (TLS 1.3 reports it as a resumed session). KEX is the TLS 1.3
+         * key exchange mode. Fields are appended after Cipher= so existing
+         * parsers of TLS/Group/Cipher still work. */
         ogs_info("[SBI-TLS] Handshake completed: "
-                 "TLS=%s, Group=%s, Cipher=%s, PSK=%s, Peer=%s",
+                 "TLS=%s, Group=%s, Cipher=%s, PSK=%s, Peer=%s, KEX=%s",
                  SSL_get_version(ssl),
                  group ? group : "unknown",
                  SSL_get_cipher_name(ssl),
-                 SSL_session_reused((SSL *)ssl) ? "yes" : "no",
-                 peer ? peer : "unknown");
+                 psk ? "yes" : "no",
+                 peer ? peer : "unknown", kex);
+        if (psk && !no_group && ogs_tls_profile_psk_ke_only())
+            ogs_error("[QKDN-PSK] OGS_TLS_PROFILE=qkd expects psk_ke but "
+                    "%s negotiated group %s", peer ? peer : "peer",
+                    group ? group : "unknown");
     }
 
 #ifdef OPEN5GS_QKDN_SBI
@@ -985,6 +997,9 @@ static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userdata)
     if (conn->qkd_target) {
         /* PSK only: a certificate-based fallback is refused. */
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, qkd_reject_certificate_cb);
+        /* QKD-only profile: offer psk_ke (the server prefers it). */
+        if (ogs_tls_profile_psk_ke_only())
+            SSL_CTX_set_options(ctx, SSL_OP_ALLOW_NO_DHE_KEX);
 
         if (qkd_reuse_mode) {
             /* Every connection of this client takes keys from client->qkd;

@@ -11,6 +11,7 @@ static void expect(const char *profile, const char *g, const char *s, int qkd)
     assert(!strcmp(groups, g));
     assert(!strcmp(signatures, s));
     assert(ogs_tls_profile_is_qkd() == qkd);
+    assert(ogs_tls_profile_psk_ke_only() == !strcmp(profile, "qkd"));
 }
 
 int main(void) {
@@ -24,6 +25,7 @@ int main(void) {
     assert(!strcmp(groups, "X25519MLKEM768"));
     assert(!strcmp(signatures, "mldsa65"));
     assert(!ogs_tls_profile_is_qkd());
+    assert(!ogs_tls_profile_psk_ke_only());
 
     expect("classical", "X25519", "rsa_pss_rsae_sha256", 0);
     expect("pqc", "X25519MLKEM768", "mldsa65", 0);

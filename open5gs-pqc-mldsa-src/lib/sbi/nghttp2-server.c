@@ -543,6 +543,20 @@ static int server_start(ogs_sbi_server_t *server,
             }
             SSL_CTX_set_psk_find_session_callback(server->ssl_ctx,
                     server->tls13_psk_server_cb);
+            /* QKD-only profile: accept and prefer psk_ke (no (EC)DHE);
+             * pqc-qkd keeps psk_dhe_ke with X25519MLKEM768. */
+            if (ogs_tls_profile_psk_ke_only()) {
+#ifdef SSL_OP_PREFER_NO_DHE_KEX
+                SSL_CTX_set_options(server->ssl_ctx,
+                        SSL_OP_ALLOW_NO_DHE_KEX | SSL_OP_PREFER_NO_DHE_KEX);
+#else
+                ogs_error("OGS_TLS_PROFILE=qkd needs SSL_OP_PREFER_NO_DHE_KEX "
+                        "(OpenSSL >= 3.3)");
+                SSL_CTX_free(server->ssl_ctx);
+                server->ssl_ctx = NULL;
+                return OGS_ERROR;
+#endif
+            }
         }
 #endif
 

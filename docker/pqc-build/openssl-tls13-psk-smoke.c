@@ -38,6 +38,9 @@ typedef struct side_s {
 } side_t;
 
 static int mismatch_scenario;
+/* psk-ke: PSK-only key establishment (no (EC)DHE key share), as used by
+ * the QKD-only profile; success/mismatch use psk_dhe_ke with the group. */
+static int psk_ke_scenario;
 
 static SSL_SESSION *new_psk_session(SSL *ssl, int server)
 {
@@ -145,6 +148,14 @@ static SSL_CTX *new_context(int server, const char *group)
         return NULL;
     }
 
+    if (psk_ke_scenario) {
+        SSL_CTX_set_options(ctx, SSL_OP_ALLOW_NO_DHE_KEX);
+#ifdef SSL_OP_PREFER_NO_DHE_KEX
+        if (server)
+            SSL_CTX_set_options(ctx, SSL_OP_PREFER_NO_DHE_KEX);
+#endif
+    }
+
     if (server)
         SSL_CTX_set_psk_find_session_callback(ctx, server_find_psk);
     else
@@ -162,11 +173,20 @@ int main(int argc, char **argv)
 
     if (argc < 2 || argc > 3 ||
             (strcmp(argv[1], "success") != 0 &&
-             strcmp(argv[1], "mismatch") != 0)) {
-        fprintf(stderr, "usage: %s success|mismatch [tls-group]\n", argv[0]);
+             strcmp(argv[1], "mismatch") != 0 &&
+             strcmp(argv[1], "psk-ke") != 0)) {
+        fprintf(stderr, "usage: %s success|mismatch|psk-ke [tls-group]\n",
+                argv[0]);
         return 2;
     }
     mismatch_scenario = strcmp(argv[1], "mismatch") == 0;
+    psk_ke_scenario = strcmp(argv[1], "psk-ke") == 0;
+#ifndef SSL_OP_PREFER_NO_DHE_KEX
+    if (psk_ke_scenario) {
+        printf("SKIP: psk-ke needs SSL_OP_PREFER_NO_DHE_KEX (OpenSSL >= 3.3)\n");
+        return 77;
+    }
+#endif
     expect_success = !mismatch_scenario;
     group = argc == 3 ? argv[2] : "X25519MLKEM768";
 
@@ -211,14 +231,18 @@ int main(int argc, char **argv)
          client.resumed && server.resumed &&
          strcmp(client.version, "TLSv1.3") == 0 &&
          strcmp(server.version, "TLSv1.3") == 0 &&
-         strcmp(client.group, group) == 0 &&
-         strcmp(server.group, group) == 0 &&
+         (psk_ke_scenario ?
+            (client.group[0] == '\0' && server.group[0] == '\0') :
+            (strcmp(client.group, group) == 0 &&
+             strcmp(server.group, group) == 0)) &&
          strcmp(client.cipher, TEST_CIPHER) == 0) :
         (client.result != 1 || server.result != 1);
 
     if (ok && expect_success)
-        printf("PASS: TLS 1.3 external PSK, group=%s, cipher=%s, "
-                "PSK authentication active\n", client.group, client.cipher);
+        printf("PASS: TLS 1.3 external PSK, mode=%s, group=%s, cipher=%s, "
+                "PSK authentication active\n",
+                psk_ke_scenario ? "psk_ke" : "psk_dhe_ke",
+                client.group[0] ? client.group : "none", client.cipher);
     else if (ok)
         printf("PASS: mismatched external PSK did not complete a TLS handshake\n");
     else

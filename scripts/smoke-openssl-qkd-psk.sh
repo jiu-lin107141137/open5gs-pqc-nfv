@@ -31,4 +31,5 @@ exec "$DOCKER_BIN" run --rm --read-only \
             -o /tmp/openssl-tls13-psk-smoke
         /tmp/openssl-tls13-psk-smoke success X25519MLKEM768
         /tmp/openssl-tls13-psk-smoke mismatch X25519MLKEM768
+        /tmp/openssl-tls13-psk-smoke psk-ke X25519
     '
