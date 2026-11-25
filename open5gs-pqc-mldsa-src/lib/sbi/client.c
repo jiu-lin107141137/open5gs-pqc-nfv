@@ -18,6 +18,7 @@
  */
 
 #include "ogs-sbi.h"
+#include "tls-profile.h"
 #ifdef OPEN5GS_QKDN_SBI
 #include "qkdn-client.h"
 #endif
@@ -636,7 +637,7 @@ static void pqc_tls_info_callback(const SSL *ssl, int where, int ret)
     group = SSL_get0_group_name(ssl);
 #endif
 
-    ogs_info("[PQC-TLS] Handshake completed: "
+    ogs_info("[SBI-TLS] Handshake completed: "
              "TLS=%s, Group=%s, Cipher=%s",
              SSL_get_version(ssl),
              group ? group : "unknown",
@@ -661,25 +662,29 @@ static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userdata)
     SSL_CTX *ctx = (SSL_CTX *)sslctx;
     connection_t *conn = userdata;
     ogs_sbi_client_t *client = conn ? conn->client : NULL;
-    const char *groups = getenv("OPEN5GS_TLS_GROUP");
-    const char *sigalgs = getenv("OPEN5GS_TLS_SIGALGS");
+    const char *groups = NULL, *signatures = NULL;
 
     ogs_assert(ctx);
     ogs_assert(client);
 
-    if (!groups || !groups[0]) groups = "X25519MLKEM768";
-    if (strcmp(groups, "default") != 0 &&
-            SSL_CTX_set1_groups_list(ctx, groups) != 1) {
+    if (!ogs_tls_profile(&groups, &signatures)) {
+        ogs_error("Invalid OGS_TLS_PROFILE: "
+                "expected classical, pqc, qkd or pqc-qkd");
+        return CURLE_SSL_CONNECT_ERROR;
+    }
+    if (SSL_CTX_set_ciphersuites(ctx, "TLS_AES_256_GCM_SHA384") != 1) {
+        ogs_error("Failed to configure TLS 1.3 cipher suite");
+        return CURLE_SSL_CONNECT_ERROR;
+    }
+    if (groups && SSL_CTX_set1_groups_list(ctx, groups) != 1) {
         ogs_error("Failed to configure TLS group '%s': %s", groups,
                   ERR_error_string(ERR_get_error(), NULL));
         return CURLE_SSL_CONNECT_ERROR;
     }
 
-    if (!sigalgs || !sigalgs[0]) sigalgs = "mldsa65";
-    if (strcmp(sigalgs, "default") != 0 &&
-            SSL_CTX_set1_sigalgs_list(ctx, sigalgs) != 1) {
+    if (signatures && SSL_CTX_set1_sigalgs_list(ctx, signatures) != 1) {
         ogs_error("Failed to configure TLS signature algorithms '%s': %s",
-                  sigalgs, ERR_error_string(ERR_get_error(), NULL));
+                  signatures, ERR_error_string(ERR_get_error(), NULL));
         return CURLE_SSL_CONNECT_ERROR;
     }
 

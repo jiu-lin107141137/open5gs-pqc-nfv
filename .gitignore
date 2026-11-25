@@ -31,3 +31,12 @@ __pycache__/
 *.log
 *.swp
 .DS_Store
+
+# Classical baseline test PKI
+rsa-certs/
+
+# Generated per-run validation directories (retain tracked reference files)
+/validation-results/*/
+
+# Generated one-off commands for historical runs (not maintained source)
+/validation-results/*.sh

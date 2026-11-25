@@ -1,0 +1,221 @@
+"""VM B client for the VM A restricted gate (docs/VMA-GATE-INTERFACE.md v1).
+
+Only the four verbs of the interface are ever sent.  Every argument is
+validated locally with the same patterns the gate uses, every call (request,
+exit code, raw stdout, parsed JSON, UTC times) is appended to a JSONL log, and
+responses are checked against what the experiment requires.  Nothing here
+retries automatically.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from .runtime import utc_iso
+
+GATE_VERSION = '1'
+PROFILE_RE = re.compile(r'^(classical|pqc)$')
+RUN_ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{5,80}$')
+UTC_RE = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$')
+INT_RE = re.compile(r'^\d{1,7}$')
+VERBS = {
+    'status': [],
+    'prepare': [PROFILE_RE, RUN_ID_RE],
+    'post-check': [RUN_ID_RE, UTC_RE, UTC_RE, INT_RE],
+    'abort': [RUN_ID_RE],
+}
+TIMEOUTS = {'status': 30, 'prepare': 900, 'post-check': 300, 'abort': 120}
+EXIT_MEANING = {0: 'ok', 1: 'step failed', 2: 'bad argument / not allowed', 3: 'busy'}
+
+
+# Expected TLS evidence per profile (normalised: lower-case, alphanumerics only)
+TLS_EXPECT = {
+    'classical': {'protocol': 'tlsv13', 'group': lambda g: g == 'x25519',
+                  'signature': lambda x: 'rsapss' in x,
+                  'text': 'TLSv1.3, group X25519, RSA-PSS signature'},
+    'pqc': {'protocol': 'tlsv13', 'group': lambda g: g == 'x25519mlkem768',
+            'signature': lambda x: 'mldsa65' in x,
+            'text': 'TLSv1.3, group X25519MLKEM768, ML-DSA-65 signature'},
+}
+
+
+def _norm(v) -> str:
+    return re.sub(r'[^a-z0-9]', '', str(v or '').lower())
+
+
+def tls_evidence_problems(profile: str, ev: dict) -> list[str]:
+    exp = TLS_EXPECT[profile]
+    probs = []
+    if not isinstance(ev, dict):
+        return [f'tls_evidence missing for {profile} (expected {exp["text"]})']
+    if _norm(ev.get('protocol')) != exp['protocol']:
+        probs.append(f'tls protocol {ev.get("protocol")!r}')
+    if not exp['group'](_norm(ev.get('group'))):
+        probs.append(f'tls group {ev.get("group")!r} does not match {profile}')
+    if not exp['signature'](_norm(ev.get('signature'))):
+        probs.append(f'tls signature {ev.get("signature")!r} does not match {profile}')
+    if _norm(ev.get('verification')) != 'ok':
+        probs.append(f'tls verification {ev.get("verification")!r}')
+    if probs:
+        probs.append(f'expected {exp["text"]}')
+    return probs
+
+
+def gate_minor(status: dict) -> tuple[int, int]:
+    try:
+        parts = [int(x) for x in str(status.get('gate_version', '')).split('.')[:2]]
+    except ValueError:
+        return (0, 0)
+    return (parts + [0, 0])[0], (parts + [0, 0])[1]
+
+
+def post_check_flags(status: dict, post: dict) -> list[str]:
+    """Record-and-flag (never stop): SBI capture fields of gate >= 1.1 and VM A warnings."""
+    flags = []
+    if gate_minor(status) >= (1, 1):
+        if not post.get('sbi_bytes_file') or not post.get('sbi_pcap_file'):
+            flags.append('sbi_files_missing')
+        d = post.get('capture_drops')
+        if not isinstance(d, int) or isinstance(d, bool):
+            flags.append('sbi_capture_drops_unknown')
+        elif d > 0:
+            flags.append('sbi_capture_drops')
+    if post.get('warnings'):
+        flags.append('vma_post_check_warnings')
+    return flags
+
+
+class GateError(Exception):
+    """Gate call failed or its answer does not allow the experiment to go on."""
+
+
+def to_gate_utc(iso: str) -> str:
+    """'2026-11-18T13:25:37.025489+00:00' -> '2026-11-18T13:25:37.025489Z'."""
+    s = iso.replace('+00:00', 'Z')
+    if not UTC_RE.match(s):
+        raise ValueError(f'not a UTC ISO time: {iso}')
+    return s
+
+
+class VmaGate:
+    def __init__(self, host: str, user: str, key: str, known_hosts: str,
+                 log_path: Path | None = None, ssh_cmd: list[str] | None = None):
+        self.host, self.user, self.key, self.known_hosts = host, user, key, known_hosts
+        self.log_path = log_path
+        # ssh_cmd override is for tests (fake gate); production uses real ssh
+        self.ssh_cmd = ssh_cmd
+
+    def _argv(self, remote: str) -> list[str]:
+        if self.ssh_cmd is not None:
+            return [*self.ssh_cmd, remote]
+        return ['ssh', '-i', self.key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                '-o', 'StrictHostKeyChecking=yes', '-o', f'UserKnownHostsFile={self.known_hosts}',
+                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
+                '-T', f'{self.user}@{self.host}', remote]
+
+    def raw(self, remote: str, timeout: float = 30):
+        """Send an arbitrary string (used ONLY by the acceptance self-test to
+        prove that non-interface commands are refused)."""
+        t0 = time.time()
+        try:
+            p = subprocess.run(self._argv(remote), capture_output=True, text=True,
+                               timeout=timeout)
+            rc, out, err = p.returncode, p.stdout, p.stderr
+        except subprocess.TimeoutExpired:
+            rc, out, err = None, '', f'timeout after {timeout}s'
+        rec = {'request': remote, 'sent_utc': utc_iso(t0), 'done_utc': utc_iso(time.time()),
+               'exit': rc, 'stdout': out[-20000:], 'stderr': err[-4000:]}
+        try:
+            rec['json'] = json.loads(out) if out.strip() else None
+        except json.JSONDecodeError:
+            rec['json'] = None
+        if self.log_path:
+            with open(self.log_path, 'a') as f:
+                f.write(json.dumps(rec) + '\n')
+        return rec
+
+    def call(self, verb: str, *args: str) -> dict:
+        if verb not in VERBS:
+            raise ValueError(f'verb not in interface: {verb}')
+        pats = VERBS[verb]
+        if len(args) != len(pats):
+            raise ValueError(f'{verb}: expected {len(pats)} args, got {len(args)}')
+        for a, rx in zip(args, pats):
+            if not rx.match(a):
+                raise ValueError(f'{verb}: invalid argument {a!r}')
+        rec = self.raw(' '.join([verb, *args]), TIMEOUTS[verb])
+        if rec['exit'] is None:
+            raise GateError(f'{verb}: {rec["stderr"]}')
+        j = rec['json']
+        if not isinstance(j, dict):
+            raise GateError(f'{verb}: exit {rec["exit"]} ({EXIT_MEANING.get(rec["exit"], "?")}), '
+                            f'no JSON on stdout; stderr: {rec["stderr"][-300:]}')
+        if rec['exit'] != 0 or j.get('ok') is not True:
+            raise GateError(f'{verb}: exit {rec["exit"]} ({EXIT_MEANING.get(rec["exit"], "?")}) '
+                            f'error={j.get("error")!r}')
+        if j.get('verb') not in (None, verb):
+            raise GateError(f'{verb}: answer is for verb {j.get("verb")!r}')
+        return j
+
+    # ---------------------------------------------------------- checked steps
+    def status(self) -> dict:
+        j = self.call('status')
+        # interface major version must match ("1", "1.0.0", "1.2" ... are v1)
+        if str(j.get('gate_version', '')).split('.')[0] != GATE_VERSION:
+            raise GateError(f'gate_version {j.get("gate_version")!r} is not major {GATE_VERSION}')
+        if j.get('busy') or j.get('maintenance'):
+            raise GateError(f'VM A busy={j.get("busy")} maintenance={j.get("maintenance")}')
+        return j
+
+    def prepare(self, profile: str, run_id: str, expect_subscribers: int) -> dict:
+        j = self.call('prepare', profile, run_id)
+        problems = []
+        if j.get('run_id') != run_id:
+            problems.append(f'run_id {j.get("run_id")!r}')
+        if j.get('profile') != profile:
+            problems.append(f'profile {j.get("profile")!r} != {profile}')
+        if j.get('profile_verified') is not True:
+            problems.append('profile_verified is not true')
+        if not j.get('ready_utc'):
+            problems.append('ready_utc missing')
+        b = j.get('baseline') or {}
+        if b.get('amf_registered_ues') != 0 or b.get('smf_sessions') != 0:
+            problems.append(f'baseline not zero: {b}')
+        problems += tls_evidence_problems(profile, j.get('tls_evidence'))
+        sub = j.get('subscribers') or {}
+        if not isinstance(sub.get('count'), int) or sub['count'] < expect_subscribers:
+            problems.append(f'subscribers {sub} < {expect_subscribers}')
+        if problems:
+            raise GateError('prepare not acceptable: ' + '; '.join(problems))
+        return j
+
+    def post_check(self, run_id: str, t0_utc: str, end_utc: str, expected_sessions: int) -> dict:
+        j = self.call('post-check', run_id, to_gate_utc(t0_utc), to_gate_utc(end_utc),
+                      str(expected_sessions))
+        problems = []
+        if j.get('run_id') != run_id:
+            problems.append(f'run_id {j.get("run_id")!r}')
+        s = j.get('sessions') or {}
+        pr = s.get('paired')
+        # v1 accepts paired:true, or paired as a count that equals established == released ==
+        # expected with both unmatched lists empty (VM A gate 1.0.0 reports the count)
+        paired_ok = pr is True or (
+            isinstance(pr, int) and not isinstance(pr, bool)
+            and pr == s.get('established') == s.get('released') == s.get('expected') == expected_sessions
+            and s.get('unmatched_established', []) == [] and s.get('unmatched_released', []) == [])
+        if not paired_ok:
+            problems.append(f'sessions not paired: {s}')
+        if s.get('match') is not True:
+            problems.append(f'session count mismatch: {s}')
+        c = j.get('counters_after') or {}
+        if c.get('zero') is not True:
+            problems.append(f'counters not zero: {c}')
+        if problems:
+            raise GateError('post-check not acceptable: ' + '; '.join(problems))
+        return j
+
+    def abort(self, run_id: str) -> dict:
+        return self.call('abort', run_id)
