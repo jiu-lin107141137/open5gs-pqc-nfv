@@ -15,6 +15,28 @@ PROFILES = ('classical', 'pqc')
 ZH = {'classical': 'classical', 'pqc': 'pqc'}
 KIND_ZH = {'rereg': '重新註冊', 'initial': '首次接入'}
 
+SERIES = {
+    'ctrl-on': {
+        'gnb_en': 'gNB with SCTP_NODELAY=1 (self-built control gNB)',
+        'gnb_zh': 'gNB 為自建、開啟 SCTP_NODELAY',
+        'excluded_zh': '失敗的嘗試 formal-classical-ctrl-on-ue060-r1-20261119-161355'
+                       '（prepare 被 VM A 誤判拒絕，沒有執行 UE）不計入。',
+        'latency_cause_zh': '所以註冊延遲主要反映 NF 處理與網路，而非密碼學成本。',
+        'hs_window_zh': '計數窗口從 T0 − 1 s 開始，因為矩陣後段 VM A 時鐘比 VM B 快到約 30 ms，核心重建後的第一批握手時間戳會略早於 T0；'
+                        'VM A post-check 從 T0 起算，所以 N = 100 的場次少算了 3–4 次。',
+        'clock_zh': '兩台 VM 各自向網路 NTP 校時，一天之內 VM A 由慢約 8 ms 變成快約 30 ms。'},
+    'standard': {
+        'gnb_en': 'standard gNB ghcr.io/borjis131/gnb:v3.2.7 (UERANSIM default, no SCTP_NODELAY)',
+        'gnb_zh': 'gNB 為標準映像 ghcr.io/borjis131/gnb:v3.2.7（UERANSIM 預設，未設 SCTP_NODELAY）',
+        'excluded_zh': '本系列沒有失敗或不計入的嘗試（VM A 索引 not-included 為空）。',
+        'latency_cause_zh': ('本系列的延遲主要由 gNB 未設 SCTP_NODELAY 時 NGAP 訊息約 200 ms 的等待決定'
+                             '（同一環境開啟 NODELAY 的系列重新註冊平均約 17 ms），PQC 的影響遠小於這個變動；'
+                             '中位數隨 N 在約 40 ms 與約 220 ms 間跳動，反映的是這個等待被觸發的比例，不是核心負載。'),
+        'hs_window_zh': '計數窗口從 T0 − 1 s 開始（與 ctrl-on 系列相同；該系列發現 VM A 時鐘可能比 VM B 快數十 ms，'
+                        '核心重建後的第一批握手時間戳會略早於 T0）。',
+        'clock_zh': '兩台 VM 各自向網路 NTP 校時；本系列沒有另外量兩者的時差（前一系列實測為數十 ms 等級）。'},
+}
+
 
 def _ci(lo, hi, d=1):
     return f'[{lo:+.{d}f}, {hi:+.{d}f}]'
@@ -78,6 +100,11 @@ def _facts(runs, flows, lat, comp, sbi_g, sbi_comp, nf_g, cpu_g):
     F['extra_kib_hs'] = extra / hs['pqc']
     sc = sbi_comp[sbi_comp.metric == 'sbi_kib_per_registration_cycle']
     F['sbi_cycle_ci_excl'] = int(((sc.diff_ci_lo > 0) | (sc.diff_ci_hi < 0)).sum())
+    rc = sbi_comp[sbi_comp.metric == 'sbi_rate_mbit_s']
+    rx = (rc.diff_ci_lo > 0) | (rc.diff_ci_hi < 0)
+    F['sbi_run_ci_excl_ns'] = rc[rx]['ues'].tolist()
+    F['sbi_run_ci_incl_ns'] = rc[~rx]['ues'].tolist()
+    F['sbi_cycle_pos'] = int((sc['diff'] > 0).sum())
     cc = sbi_comp[sbi_comp.metric == 'cpu_core9_sum']
     F['cpu_ci_excl'] = int(((cc.diff_ci_lo > 0) | (cc.diff_ci_hi < 0)).sum())
     F['cpu_ci_excl_ns'] = cc[(cc.diff_ci_lo > 0) | (cc.diff_ci_hi < 0)]['ues'].tolist()
@@ -97,6 +124,25 @@ def _facts(runs, flows, lat, comp, sbi_g, sbi_comp, nf_g, cpu_g):
     F['gate'] = (runs.schedule_gate_p99_ms.min(), runs.schedule_gate_p99_ms.max(), bool(runs.schedule_gate_pass.all()))
     F['gate_versions'] = runs.groupby('gate_version')['ues'].agg(['min', 'max', 'count'])
     return F
+
+
+def _ns(v):
+    return ', '.join(str(int(x)) for x in v)
+
+
+def _extra_sentence(F):
+    e, inc = F['extra_kib_run'], F['sbi_run_ci_incl_ns']
+    if not inc:
+        return (f'PQC 每場固定多出約 {e.mean():.0f} KiB（各 N {e.min():.0f}–{e.max():.0f} KiB），'
+                '多出的量不隨 N 增加，屬於每場大致固定的額外成本，因此 N 越大，平均到每個週期的差異越小。')
+    if (e > 0).all() and e.min() >= 0.4 * e.max():
+        return (f'PQC 每場都多出 bytes，約 {e.mean():.0f} KiB（各 N {e.min():.0f}–{e.max():.0f} KiB），不隨 N 增加，'
+                '大致是每場固定的額外成本，因此 N 越大，平均到每個週期的差異越小；'
+                f'但 N = {_ns(inc)} 時每場資料量的 Welch CI 含 0（3 場對 3 場，檢定力低）。')
+    exc = F['sbi_run_ci_excl_ns']
+    return (f'PQC 每場多出的量介於 {e.min():.0f}–{e.max():.0f} KiB，各 N 不一致；'
+            + (f'N = {_ns(exc)} 時差值可分辨（每場資料量的 Welch CI 不含 0），' if exc else '')
+            + f'N = {_ns(inc)} 時差值小於場次之間的變動（CI 含 0），不能當成每場固定的成本。')
 
 
 def _diff_sentence(r):
@@ -188,8 +234,7 @@ def write_summary_zh(out, runs, flows, lat, comp, sbi_g, sbi_comp, nf_g, cpu_g, 
           '| N | 每場多出 KiB | 每場新 TLS 握手 | 每次握手平均多出 KiB |', '|---:|---:|---:|---:|']
     for n in F['extra_kib_run'].index:
         L.append(f'| {n} | {F["extra_kib_run"][n]:.1f} | {F["hs"].loc[n, "pqc"]:.0f} | {F["extra_kib_hs"][n]:.1f} |')
-    L += ['', '多出的量不隨 N 增加，屬於每場大致固定的額外成本，因此 N 越大，平均到每個週期的差異越小。'
-          '把它歸因於 PQC TLS 握手較大（ML-DSA-65 憑證與簽章、ML-KEM 金鑰交換）是**推論**，'
+    L += ['', _extra_sentence(F) + '把它歸因於 PQC TLS 握手較大（ML-DSA-65 憑證與簽章、ML-KEM 金鑰交換）是**推論**，'
           '尚未逐封包驗證（可從各場 `monitor/sbi.pcap` 驗證）。']
     d = cpu_g.pivot(index='ues', columns='profile')
     L += ['', '## 5. VM A CPU（窗口內平均；3 場平均）', '',
@@ -206,9 +251,8 @@ def write_summary_zh(out, runs, flows, lat, comp, sbi_g, sbi_comp, nf_g, cpu_g, 
           f'各 N 的平均差介於 {rr["diff_mean_range"][0]:+.2f} 與 {rr["diff_mean_range"][1]:+.2f} ms 之間。'
           + _diff_sentence(rr),
           '2. **原因推測：註冊時幾乎不包含 TLS 握手。** SBI 連線大多沿用，每場只有約 '
-          f'{F["hs"]["pqc"].median():.0f} 次新握手（集中在第一個 UE 註冊時），所以註冊延遲主要反映 NF 處理與網路，而非密碼學成本。',
-          f'3. **SBI 流量：PQC 每場固定多出約 {F["extra_kib_run"].mean():.0f} KiB**'
-          f'（各 N 介於 {F["extra_kib_run"].min():.0f}–{F["extra_kib_run"].max():.0f} KiB），'
+          f'{F["hs"]["pqc"].median():.0f} 次新握手（集中在第一個 UE 註冊時），' + SERIES[a.series]['latency_cause_zh'],
+          '3. **SBI 流量：** ' + _extra_sentence(F) +
           f'N = {nmax} 時資料率 classical {F["rate_nmax"]["classical"]:.3f}、pqc {F["rate_nmax"]["pqc"]:.3f} Mbit/s。',
           f'4. **VM A CPU 兩組相近。** N = {nmax} 時 9 個 NF 合計 classical {F["cpu9_nmax"]["classical"]:.1f}%、'
           f'pqc {F["cpu9_nmax"]["pqc"]:.1f}%（單核百分比）；11 個 N 之中有 {F["cpu_ci_excl"]} 個的差值 CI 不含 0。',
@@ -220,18 +264,17 @@ def write_summary_zh(out, runs, flows, lat, comp, sbi_g, sbi_comp, nf_g, cpu_g, 
           '- **SBI bytes** = IPv4 總長度（含 IP/TCP 標頭、ACK、TLS 握手與重傳），每個封包只在來源 NF 計一次；'
           '不是 HTTP/2 應用層資料量。各 NF 的 TX、RX 是不同視角，全網總量不能把 TX 與 RX 相加。',
           '- **新 TLS 握手**來自 NF 客戶端的握手完成日誌，不分完整／恢復握手，也無法對應到個別註冊。'
-          '計數窗口從 T0 − 1 s 開始，因為矩陣後段 VM A 時鐘比 VM B 快到約 30 ms，核心重建後的第一批握手時間戳會略早於 T0；'
-          'VM A post-check 從 T0 起算，所以 N = 100 的場次少算了 3–4 次。',
-          '- **時鐘**：兩台 VM 各自向網路 NTP 校時，一天之內 VM A 由慢約 8 ms 變成快約 30 ms。'
+          + SERIES[a.series]['hs_window_zh'],
+          '- **時鐘**：' + SERIES[a.series]['clock_zh'] +
           'SBI 以每秒為單位、窗口 300 秒，影響可忽略；但不做跨 VM 的細部時間相減。',
           '- **信賴區間**：先重抽場次、再重抽場次內的註冊（兩階段群集 bootstrap），因為同一場的註冊共用同一個核心實例，'
           '彼此不獨立。每組只有 3 場，CI 主要反映場次之間的差異。CSV 中的 Mann-Whitney p 值假設註冊彼此獨立，僅供參考。'
           'SBI 與 CPU 的差值用 3 場對 3 場的 Welch t 信賴區間。',
-          '- **環境**：gNB 為自建、開啟 SCTP_NODELAY；UE 映像 ueransim-ue:v3.2.7-rereg-startup-fix。'
+          f'- **環境**：{SERIES[a.series]["gnb_zh"]}；UE 映像 ueransim-ue:v3.2.7-rereg-startup-fix。'
           + '；'.join(f'gate {v} 用於 N = {r["min"]}–{r["max"]}（{r["count"]} 場）' for v, r in gv.iterrows())
-          + '，兩版差別只在 VM A 驗證 TLS 時的輸出判讀。',
+          + ('，兩版差別只在 VM A 驗證 TLS 時的輸出判讀。' if len(gv) > 1 else '。'),
           '- 兩台 VM 在同一台實體主機上（VMware），不是論文中兩台實體主機的重現。',
-          '- 失敗的嘗試 formal-classical-ctrl-on-ue060-r1-20261119-161355（prepare 被 VM A 誤判拒絕，沒有執行 UE）不計入。', '',
+          f'- {SERIES[a.series]["excluded_zh"]}', '',
           '## 8. 檔案', '',
           '- `tables/`：flows_all（每筆註冊）、runs（每場）、latency_by_group、latency_by_run、latency_comparison、'
           'sbi_by_group、sbi_cpu_comparison、sbi_cpu_by_nf、cpu_by_group、sbi_pairs_by_run',
@@ -263,13 +306,14 @@ def write_figures_zh(out, F, comp, lat):
         f'p99 classical {_rng(rr["p99"]["classical"])}、pqc {_rng(rr["p99"]["pqc"])}。'
         f'最明顯的偏離在 N = {int(x.ues)}（pqc p95 {lat[(lat.kind == "rereg") & (lat.ues == x.ues) & (lat.profile == "pqc")]["p95_ms"].iloc[0]:.0f} ms），'
         '但相鄰的 N 沒有同樣現象。',
-        '延遲以 UE 日誌 1 ms 解析度記錄，中位數會呈現整數階梯；15、16、17 ms 的差別在解析度附近，不宜過度解讀。'
+        '延遲以 UE 日誌 1 ms 解析度記錄，中位數會呈現整數階梯；相差 1–2 ms 的差別在解析度附近，不宜過度解讀。'
         '帶狀區重疊代表在現有 3 場下分不出差異，不代表「證明相同」。')
     sec('latency_vs_ues_initial', '圖 2　首次接入延遲 vs. UE 數',
         '與圖 1 相同的版面，對象換成每台 UE 開機後的第一次註冊（每場 N 筆，3 場共 3N 筆）。',
         '同圖 1。樣本數比重新註冊少很多（N = 1 每組只有 3 筆），信賴帶較寬。',
-        f'N ≥ 10 時中位數 classical {_rng(ii["p50_ge10"]["classical"])}、pqc {_rng(ii["p50_ge10"]["pqc"])}，與重新註冊相近；N = 1 的值（classical 中位數 '
-        f'{ii["p50"]["classical"].iloc[0]:.0f} ms、pqc {ii["p50"]["pqc"].iloc[0]:.0f} ms）明顯較高。'
+        f'N ≥ 10 時中位數 classical {_rng(ii["p50_ge10"]["classical"])}、pqc {_rng(ii["p50_ge10"]["pqc"])}'
+        f'（重新註冊中位數 classical {_rng(rr["p50"]["classical"])}）；N = 1 的中位數 classical '
+        f'{ii["p50"]["classical"].iloc[0]:.0f} ms、pqc {ii["p50"]["pqc"].iloc[0]:.0f} ms。'
         f'最大值 classical {ii["max"]["classical"]:.0f} ms、pqc {ii["max"]["pqc"]:.0f} ms。',
         '每場核心剛重建，第一個註冊的 UE 要讓核心內部建立 SBI 連線，所以較慢；N 越小，這一筆佔的比例越大，'
         'N = 1 的首次接入幾乎就是「重建後第一筆」。這一筆照實保留，不能解讀為 TLS 演算法成本。')
@@ -280,7 +324,7 @@ def write_figures_zh(out, F, comp, lat):
         f'pqc {_rng(rr["p95"]["pqc"])}。',
         '這是 3 場合併的分布；場次之間的差異（例如某一場整體偏慢）會混在一起，要看場次差異請用 `tables/latency_by_run.csv`。')
     sec('latency_box_initial', '圖 4　首次接入延遲箱形圖', '同圖 3，對象為首次接入。', '同圖 3。',
-        '低 N 的箱子較寬、鬚較長，因為樣本少且包含重建後第一筆；N 增加後與重新註冊相近。',
+        '低 N 的箱子較寬、鬚較長，因為樣本少且包含重建後第一筆；與重新註冊的比較請對照圖 3。',
         'N = 1 每組只有 3 筆，箱形圖只是 3 個點的摘要，僅供參考。')
     sec('latency_cdf_rereg', '圖 5　重新註冊延遲累積分布（CDF）',
         f'N = 1、50、{nmax} 三種負載下，延遲 ≤ x ms 的註冊所佔比例。',
@@ -312,11 +356,12 @@ def write_figures_zh(out, F, comp, lat):
     sec('sbi_cpu_diff', '圖 8　SBI bytes 與 CPU 的差值（PQC − classical）',
         '左：每個註冊週期的 SBI bytes 差（bytes）；右：9 個 SBI NF CPU 合計的差（% 單核）。點為 3 場平均相減，誤差條為 3 對 3 場的 Welch 95% 信賴區間。',
         '讀法同圖 6：誤差條不跨 0 代表有可分辨的差異。',
-        f'SBI：PQC 每個週期都多出 bytes（{F["sbi_cycle_ci_excl"]}/11 個 N 的誤差條不跨 0），N = 1 約 '
+        f'SBI：{F["sbi_cycle_pos"]}/11 個 N 的 PQC 每週期 bytes 較多，{F["sbi_cycle_ci_excl"]}/11 個 N 的誤差條不跨 0；N = 1 約 '
         f'{(F["kib_cycle_n1"]["pqc"] - F["kib_cycle_n1"]["classical"]) * 1024:.0f} bytes，N 越大越小。'
-        f'換算成每場總量，PQC 固定多出約 {F["extra_kib_run"].mean():.0f} KiB（各 N {F["extra_kib_run"].min():.0f}–'
-        f'{F["extra_kib_run"].max():.0f} KiB），約每次新握手 {F["extra_kib_hs"].mean():.1f} KiB。'
-        f'CPU：{F["cpu_ci_excl"]}/11 個 N 的誤差條不跨 0'
+        '換算成每場總量：' + _extra_sentence(F)
+        + (f'平均約每次新握手 {F["extra_kib_hs"].mean():.1f} KiB。'
+           if (F['extra_kib_run'] > 0).all() and F['extra_kib_run'].min() >= 0.4 * F['extra_kib_run'].max() else '')
+        + f'CPU：{F["cpu_ci_excl"]}/11 個 N 的誤差條不跨 0'
         + (f'（N = {", ".join(str(n) for n in F["cpu_ci_excl_ns"])}）' if F['cpu_ci_excl'] else '') + '，N 大時誤差條變寬。',
         '「多出的 bytes 來自 PQC 握手較大」是推論，尚未逐封包驗證。每組只有 3 場，Welch CI 的自由度很小，區間偏寬。')
     order = F['nf_order']

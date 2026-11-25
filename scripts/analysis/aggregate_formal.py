@@ -57,7 +57,7 @@ from matplotlib.ticker import FuncFormatter  # noqa: E402
 from scipy import stats  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from report_zh import write_summary_zh  # noqa: E402
+from report_zh import SERIES, write_summary_zh  # noqa: E402
 
 PROFILES = ('classical', 'pqc')
 LABEL = {'classical': 'Classical (X25519 + RSA-PSS)', 'pqc': 'PQC (X25519MLKEM768 + ML-DSA-65)'}
@@ -75,6 +75,8 @@ TLS_RE = re.compile(r'^(\S+)\s+(\S+Z)\s')
 # handshakes of a freshly rebuilt core then carry VM A times slightly before T0.
 # No NF client handshake can precede the first UE request, so count from T0 - 1 s.
 TLS_PRE_MARGIN_S = 1.0
+
+
 
 
 def utc(s: str) -> float:
@@ -411,6 +413,8 @@ def main():
     ap.add_argument('--bootstrap', type=int, default=B_DEFAULT)
     ap.add_argument('--seed', type=int, default=20261119)
     ap.add_argument('--expect-runs', type=int, default=66)
+    ap.add_argument('--series', choices=sorted(SERIES), default='ctrl-on',
+                    help='gNB series of the input tree (only changes the environment notes)')
     a = ap.parse_args()
 
     out = a.out
@@ -554,7 +558,7 @@ def main():
     # ---- inputs record
     inp = {'created_utc': dt.datetime.now(dt.timezone.utc).isoformat(), 'vmb': str(a.vmb),
            'vma': str(a.vma), 'runs': len(runs), 'flows_in_window': len(flows),
-           'bootstrap': a.bootstrap, 'seed': a.seed,
+           'bootstrap': a.bootstrap, 'seed': a.seed, 'series': a.series,
            'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
            'problems': problems}
     (out / 'inputs.json').write_text(json.dumps(inp, indent=2))
@@ -659,8 +663,9 @@ def write_summary(out, runs, lat, comp, sbi_g, sbi_comp, nf_g, cpu_g, problems, 
           'negligible, but cross-VM sub-interval decomposition is not done.',
           '- CI: two-stage cluster bootstrap over runs then flows (3 runs per group is few; CIs mainly reflect '
           'run-to-run spread). Mann-Whitney p-values in the CSV assume independent flows and are for reference only.',
-          '- gNB with SCTP_NODELAY=1 (self-built control gNB); UE image ueransim-ue:v3.2.7-rereg-startup-fix. '
-          'Gate 1.1.0 for N ≤ 50, 1.1.1 for N ≥ 60 (TLS-verification parsing fix only).',
+          f'- {SERIES[a.series]["gnb_en"]}; UE image ueransim-ue:v3.2.7-rereg-startup-fix. '
+          + ('Gate 1.1.0 for N ≤ 50, 1.1.1 for N ≥ 60 (TLS-verification parsing fix only).'
+             if a.series == 'ctrl-on' else 'Gate 1.1.1 for all runs.'),
           '- Both VMs share one physical host (VMware); not a two-host reproduction.', '',
           '## Files', '', '- tables/: flows_all, runs, latency_by_group, latency_by_run, latency_comparison, '
           'sbi_by_group, sbi_cpu_comparison, sbi_cpu_by_nf, cpu_by_group, sbi_pairs_by_run',
