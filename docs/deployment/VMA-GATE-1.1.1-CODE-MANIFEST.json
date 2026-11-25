@@ -1,0 +1,59 @@
+{
+  "gate_version": "1.1.1",
+  "verified_date": "2026-11-25",
+  "full_deployment_manifest_sha256": "d6faf09c436058566cbce296d30894fbc6d6da83bcdd64c71d554d1993d2edfc",
+  "source_commit_at_deployment": "55258a481b285e5a410834e4e00bf9ef28c43342",
+  "full_deployment_manifest_entries": 62,
+  "full_deployment_manifest_mismatches": [],
+  "scope": "Code-only provenance. No PKI, private keys, environment files or per-run evidence. Entry points outside runtime manifest were independently matched against installed bytes.",
+  "files": [
+    {
+      "repo_path": "scripts/restart-classical-core.sh",
+      "deployment_path": "/opt/vma-latency-gate/runtime/scripts/restart-classical-core.sh",
+      "manifest_path": "scripts/restart-classical-core.sh",
+      "sha256": "eec71dff3bc6d199fccc540615278e31d12e99d73bab9ad675dcdd7afa14d432"
+    },
+    {
+      "repo_path": "scripts/prepare-cross-vm-core.sh",
+      "deployment_path": "/opt/vma-latency-gate/runtime/scripts/prepare-cross-vm-core.sh",
+      "manifest_path": "scripts/prepare-cross-vm-core.sh",
+      "sha256": "71d05c56153b51ef7216d7e0fb56f4b3dc311a99156638c55375578220a7d88d"
+    },
+    {
+      "repo_path": "scripts/diagnose-cross-vm-core.sh",
+      "deployment_path": "/opt/vma-latency-gate/runtime/scripts/diagnose-cross-vm-core.sh",
+      "manifest_path": "scripts/diagnose-cross-vm-core.sh",
+      "sha256": "dd98518f453ce53c0783fcc3a058ecffad499e922c390432834d7933620975e3"
+    },
+    {
+      "repo_path": "scripts/collect-vma-trial.py",
+      "deployment_path": "/opt/vma-latency-gate/runtime/scripts/collect-vma-trial.py",
+      "manifest_path": "scripts/collect-vma-trial.py",
+      "sha256": "6fc8ff8dc34e1b52c218deeca05d9d0939af2278acf99d8b7eb6d8b6b009ac34"
+    },
+    {
+      "repo_path": "scripts/sbi_capture.py",
+      "deployment_path": "/opt/vma-latency-gate/runtime/scripts/sbi_capture.py",
+      "manifest_path": "scripts/sbi_capture.py",
+      "sha256": "68883238a505693bdcf85622d6b84ef5e761bb2f0d3952bd38306c0ebef5b52b"
+    },
+    {
+      "repo_path": "scripts/vma_latency_gate.py",
+      "deployment_path": "/opt/vma-latency-gate/runtime/scripts/vma_latency_gate.py",
+      "manifest_path": "scripts/vma_latency_gate.py",
+      "sha256": "29beccc0e233403907d5adba7ed4ccb0c80592124d5a052bc15417e8dab6ac99"
+    },
+    {
+      "repo_path": "scripts/vma-latency-gate-launcher",
+      "deployment_path": "/usr/local/bin/vma-latency-gate",
+      "manifest_path": null,
+      "sha256": "41c9d63d0ec63e2bfcb5d0928078f57f11c6fa43cc8cedeae7a845203a3aa605"
+    },
+    {
+      "repo_path": "scripts/vma_latency_gate.py",
+      "deployment_path": "/usr/local/libexec/vma-latency-gate-root",
+      "manifest_path": null,
+      "sha256": "29beccc0e233403907d5adba7ed4ccb0c80592124d5a052bc15417e8dab6ac99"
+    }
+  ]
+}

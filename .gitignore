@@ -36,3 +36,6 @@ rsa-certs/
 
 # Generated per-run validation directories (retain tracked reference files)
 /validation-results/*/
+
+# Generated one-off commands for historical runs (not maintained source)
+/validation-results/*.sh

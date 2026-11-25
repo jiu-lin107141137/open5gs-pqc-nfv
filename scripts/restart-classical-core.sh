@@ -95,13 +95,15 @@ echo 'DB ping passed'
 CERT_DIR=$("${C[@]}" config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["nrf"]; print(next(v["source"] for v in s["volumes"] if v["target"]=="/etc/open5gs/tls"))')
 ready=no
 for attempt in $(seq 1 10); do
+ # -brief diagnostics use stderr. stdout can contain decrypted HTTP/2 SETTINGS;
+ # merging them can prefix a diagnostic line and break strict verification.
  if timeout 10s docker run --rm --network open5gs \
   -e OPENSSL_CONF=/etc/ssl/openssl.cnf -v "$CERT_DIR:/certs:ro" \
   open5gs-pqc-deps:openssl35 /opt/openssl-pqc/bin/openssl s_client \
   -connect nrf.open5gs.org:443 -servername nrf.open5gs.org \
   -CAfile /certs/ca.crt -verify_hostname nrf.open5gs.org -verify_return_error \
   -tls1_3 -groups "$TLS_GROUP" -sigalgs "$TLS_SIGNATURE" -brief \
-  < /dev/null > "$REPORT_DIR/nrf-handshake.txt" 2>&1; then ready=yes; break; fi
+  < /dev/null > "$REPORT_DIR/nrf-application.bin" 2> "$REPORT_DIR/nrf-handshake.txt"; then ready=yes; break; fi
  sleep 1
 done
 cat "$REPORT_DIR/nrf-handshake.txt"
