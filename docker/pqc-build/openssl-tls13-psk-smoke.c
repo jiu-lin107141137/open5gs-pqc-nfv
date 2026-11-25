@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #define TEST_ID "qkd-smoke-identity"
-#define TEST_CIPHER "TLS_AES_128_GCM_SHA256"
+#define TEST_CIPHER "TLS_AES_256_GCM_SHA384"
 
 static const unsigned char test_psk[32] = {
     0x6d,0x6c,0x64,0x73,0x61,0x2d,0x71,0x6b,
@@ -41,7 +41,7 @@ static int mismatch_scenario;
 
 static SSL_SESSION *new_psk_session(SSL *ssl, int server)
 {
-    static const unsigned char aes128_gcm_sha256[] = { 0x13, 0x01 };
+    static const unsigned char aes256_gcm_sha384[] = { 0x13, 0x02 };
     unsigned char key[sizeof(test_psk)];
     const SSL_CIPHER *cipher;
     SSL_SESSION *session;
@@ -50,7 +50,7 @@ static SSL_SESSION *new_psk_session(SSL *ssl, int server)
     if (server && mismatch_scenario)
         key[0] ^= 0xff;
 
-    cipher = SSL_CIPHER_find(ssl, aes128_gcm_sha256);
+    cipher = SSL_CIPHER_find(ssl, aes256_gcm_sha384);
     session = SSL_SESSION_new();
     if (!cipher || !session ||
             SSL_SESSION_set1_master_key(session, key, sizeof(key)) != 1 ||
@@ -67,7 +67,7 @@ static int client_use_psk(SSL *ssl, const EVP_MD *md,
         const unsigned char **identity, size_t *identity_len,
         SSL_SESSION **session)
 {
-    if (md && EVP_MD_get_type(md) != NID_sha256)
+    if (md && EVP_MD_get_type(md) != NID_sha384)
         return 0;
 
     *identity = (const unsigned char *)TEST_ID;

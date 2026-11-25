@@ -532,7 +532,7 @@ static int server_start(ogs_sbi_server_t *server,
 #ifdef OPEN5GS_QKDN_SBI
         if (server->tls13_psk_server_cb) {
             if (SSL_CTX_set_ciphersuites(server->ssl_ctx,
-                        "TLS_AES_128_GCM_SHA256") != 1) {
+                        "TLS_AES_256_GCM_SHA384") != 1) {
                 ogs_error("Could not configure TLS 1.3 QKD PSK cipher: %s",
                         ERR_error_string(ERR_get_error(), NULL));
                 SSL_CTX_free(server->ssl_ctx);

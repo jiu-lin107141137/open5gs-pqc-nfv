@@ -125,17 +125,17 @@ static int qkd_tls_client_callback(
     SSL_CTX *ctx = NULL;
     connection_t *conn = NULL;
     size_t identity_size;
-    static const unsigned char aes128_gcm_sha256[] = { 0x13, 0x01 };
+    static const unsigned char aes256_gcm_sha384[] = { 0x13, 0x02 };
     const SSL_CIPHER *cipher = NULL;
     SSL_SESSION *new_session = NULL;
 
     /* OpenSSL calls this once with md == NULL to offer an external PSK.
      * If the server selects it, OpenSSL may call again with the digest. */
-    if (!ssl || (md && EVP_MD_get_type(md) != NID_sha256) || !identity ||
+    if (!ssl || (md && EVP_MD_get_type(md) != NID_sha384) || !identity ||
             !identity_len || !session)
         return 0;
     ogs_info("[QKDN-PSK] AMF TLS client PSK callback invoked [digest=%s]",
-            md ? "SHA256" : "initial");
+            md ? "SHA384" : "initial");
     ctx = SSL_get_SSL_CTX(ssl);
     if (!ctx)
         return 0;
@@ -147,7 +147,7 @@ static int qkd_tls_client_callback(
     if (!identity_size || identity_size >= sizeof(conn->qkd_identity))
         return 0;
 
-    cipher = SSL_CIPHER_find(ssl, aes128_gcm_sha256);
+    cipher = SSL_CIPHER_find(ssl, aes256_gcm_sha384);
     new_session = SSL_SESSION_new();
     if (!cipher || !new_session ||
             SSL_SESSION_set1_master_key(new_session, conn->qkd_key,
@@ -692,7 +692,7 @@ static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userdata)
 
 #ifdef OPEN5GS_QKDN_SBI
     if (conn->qkd_key_success) {
-        if (SSL_CTX_set_ciphersuites(ctx, "TLS_AES_128_GCM_SHA256") != 1) {
+        if (SSL_CTX_set_ciphersuites(ctx, "TLS_AES_256_GCM_SHA384") != 1) {
             ogs_error("Could not configure TLS 1.3 QKD PSK cipher suite: %s",
                     ERR_error_string(ERR_get_error(), NULL));
             return CURLE_SSL_CONNECT_ERROR;

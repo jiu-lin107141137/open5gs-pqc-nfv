@@ -385,7 +385,7 @@ int ogs_sbi_qkd_psk_server_callback(
         SSL *ssl, const unsigned char *identity, size_t identity_len,
         SSL_SESSION **session)
 {
-    static const unsigned char aes128_gcm_sha256[] = { 0x13, 0x01 };
+    static const unsigned char aes256_gcm_sha384[] = { 0x13, 0x02 };
     char encoded_identity[QKDN_IDENTITY_SIZE] = {0};
     unsigned char key[QKDN_KEY_SIZE] = {0};
     char *separator = NULL;
@@ -410,7 +410,7 @@ int ogs_sbi_qkd_psk_server_callback(
             request_key(peer_sae, key_id, key, NULL, 0) != OGS_OK)
         goto done;
 
-    cipher = SSL_CIPHER_find(ssl, aes128_gcm_sha256);
+    cipher = SSL_CIPHER_find(ssl, aes256_gcm_sha384);
     new_session = SSL_SESSION_new();
     if (!cipher || !new_session ||
             SSL_SESSION_set1_master_key(new_session, key, sizeof(key)) != 1 ||

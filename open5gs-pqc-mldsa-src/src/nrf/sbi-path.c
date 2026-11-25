@@ -32,7 +32,7 @@ static int nrf_qkdn_psk_server_callback(
         SSL_SESSION **session)
 {
     nrf_qkdn_key_t qkd_key = {0};
-    static const unsigned char aes128_gcm_sha256[] = { 0x13, 0x01 };
+    static const unsigned char aes256_gcm_sha384[] = { 0x13, 0x02 };
     const SSL_CIPHER *cipher = NULL;
     SSL_SESSION *new_session = NULL;
     char key_id[NRF_QKDN_KEY_ID_MAX];
@@ -75,7 +75,7 @@ static int nrf_qkdn_psk_server_callback(
         OPENSSL_cleanse(digest, sizeof(digest));
     }
 
-    cipher = SSL_CIPHER_find(ssl, aes128_gcm_sha256);
+    cipher = SSL_CIPHER_find(ssl, aes256_gcm_sha384);
     new_session = SSL_SESSION_new();
     if (!cipher || !new_session ||
             SSL_SESSION_set1_master_key(new_session, qkd_key.bytes,
