@@ -18,6 +18,7 @@
  */
 
 #include "ogs-sbi.h"
+#include "tls-profile.h"
 #ifdef OPEN5GS_QKDN_SBI
 #include "qkdn-client.h"
 #endif
@@ -55,6 +56,21 @@ void ogs_sbi_context_init(OpenAPI_nf_type_e nf_type)
     if (getenv("OPEN5GS_QKDN_KEYS_URL") && getenv("OPEN5GS_QKDN_PEER_MAP"))
         ogs_sbi_client_set_qkd_psk_provider(ogs_sbi_qkd_psk_provider);
 #endif
+    /* A QKD profile must never run without its QKDN key source. */
+    if (ogs_tls_profile_is_qkd()) {
+#ifdef OPEN5GS_QKDN_SBI
+        if (!getenv("OPEN5GS_QKDN_KEYS_URL") ||
+                !getenv("OPEN5GS_QKDN_PEER_MAP")) {
+            ogs_fatal("OGS_TLS_PROFILE=%s requires OPEN5GS_QKDN_KEYS_URL "
+                    "and OPEN5GS_QKDN_PEER_MAP", getenv("OGS_TLS_PROFILE"));
+            ogs_assert_if_reached();
+        }
+#else
+        ogs_fatal("OGS_TLS_PROFILE=%s requires a build with OPEN5GS_QKDN_SBI",
+                getenv("OGS_TLS_PROFILE"));
+        ogs_assert_if_reached();
+#endif
+    }
 
     ogs_list_init(&self.nf_instance_list);
     ogs_pool_init(&nf_instance_pool, ogs_app()->pool.nf);

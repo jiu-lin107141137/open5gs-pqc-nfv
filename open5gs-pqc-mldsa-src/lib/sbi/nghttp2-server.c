@@ -514,8 +514,10 @@ static int server_start(ogs_sbi_server_t *server,
     ogs_assert(addr);
 
 #ifdef OPEN5GS_QKDN_SBI
+    /* An explicit classical/pqc profile never accepts QKDN PSKs. */
     if (getenv("OPEN5GS_QKDN_KEYS_URL") &&
-            getenv("OPEN5GS_QKDN_PEER_MAP"))
+            getenv("OPEN5GS_QKDN_PEER_MAP") &&
+            (!getenv("OGS_TLS_PROFILE") || ogs_tls_profile_is_qkd()))
         server->tls13_psk_server_cb = ogs_sbi_qkd_psk_server_callback;
 #endif
 

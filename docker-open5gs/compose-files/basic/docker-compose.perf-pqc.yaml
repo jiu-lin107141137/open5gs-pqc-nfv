@@ -2,27 +2,36 @@ services:
   nrf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   amf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   smf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   ausf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   udm:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   udr:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   pcf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   nssf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
   bsf:
     environment:
       OGS_TLS_PROFILE: pqc
+      OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}

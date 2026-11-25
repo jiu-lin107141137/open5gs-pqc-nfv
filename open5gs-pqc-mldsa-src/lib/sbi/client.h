@@ -107,6 +107,23 @@ typedef struct ogs_sbi_client_s {
     void            *multi;             /* CURL multi handle */
     int             still_running;      /* number of running CURL handle */
 
+#ifdef OPEN5GS_QKDN_SBI
+#define OGS_SBI_QKD_SLOT_DEPTH 2
+#define OGS_SBI_QKD_IDENTITY_MAX 128
+#define OGS_SBI_QKD_KEY_SIZE 32
+    /* Prefetched QKDN external PSKs for the connection-reuse mode. A key is
+     * consumed only when libcurl opens a new TLS connection to this peer.
+     * All fields are guarded by the QKD mutex in client.c. */
+    struct {
+        int ready;                      /* keys available in slot[] */
+        int fetching;                   /* worker jobs queued or running */
+        bool done;                      /* a fetch finished since last scan */
+        bool failed;                    /* a fetch failed since last scan */
+        char identity[OGS_SBI_QKD_SLOT_DEPTH][OGS_SBI_QKD_IDENTITY_MAX];
+        unsigned char key[OGS_SBI_QKD_SLOT_DEPTH][OGS_SBI_QKD_KEY_SIZE];
+    } qkd;
+#endif
+
     unsigned int    reference_count;    /* reference count for memory free */
 } ogs_sbi_client_t;
 

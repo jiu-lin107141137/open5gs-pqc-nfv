@@ -5,6 +5,12 @@ x-qkdn-environment: &qkdn-environment
   OPEN5GS_QKDN_PEER_MAP: /etc/open5gs/qkdn-peers.json
   OPEN5GS_QKDN_TLS_GROUP: ${OPEN5GS_QKDN_TLS_GROUP:-X25519MLKEM768}
   OPEN5GS_STARTUP_WARMUP_SECONDS: ${OPEN5GS_STARTUP_WARMUP_SECONDS:-10}
+  # Experimental profile (lib/sbi/tls-profile.h).
+  OGS_TLS_PROFILE: pqc-qkd
+  # Same connection policy for all compared profiles (0 = no age limit).
+  OPEN5GS_SBI_CONN_MAX_AGE_S: ${OPEN5GS_SBI_CONN_MAX_AGE_S:-0}
+  # 1 = original behaviour: one fresh connection and QKD key per request.
+  OPEN5GS_QKDN_FRESH_PER_REQUEST: ${OPEN5GS_QKDN_FRESH_PER_REQUEST:-0}
 
 x-qkdn-warmup: &qkdn-warmup
   entrypoint: ["/bin/sh", "/opt/open5gs-qkdn-warmup.sh"]
