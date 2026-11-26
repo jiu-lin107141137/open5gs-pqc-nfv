@@ -141,3 +141,71 @@ def test_audit_lines_identify_keys_without_material(pair):
     assert material not in text and '"key"' not in text and 'eHh4' not in text and 'eXl5' not in text
     invalid = audit_record('B', 'bob', 'invalid', 400, {}, {'message': 'invalid request'}, None, started)
     assert invalid['reason'] == 'invalid_request' and 'keys' not in invalid
+
+
+def test_pool_horizon_excludes_material_inside_delivery_window(pair):
+    """2026-11-27 trial: a batch generated together sat at the generation target, entered the
+    300 s delivery window together, enc_keys refused it (insufficient_local_keys) while the
+    generator still counted it as stock. Stock must be counted beyond window + refresh_ahead."""
+    a, b = pair
+    now = time.time()
+    set_expiry((a, b), 'one', now + 200)        # inside a 300 s window: not deliverable
+    set_expiry((a, b), 'two', now + 1000)
+    bits = {'one': 256, 'two': 256}
+    status = a.store.pool_status('AB')
+    assert 'deliverable_bits' not in status and status['available_bits'] == sum(bits.values())
+    assert a.store.pool_status('AB', 300)['deliverable_bits'] == 256
+    assert a.store.pool_status('AB', 1200)['deliverable_bits'] == 0
+    assert a.store.pool_status('AB', 0)['deliverable_bits'] == 512
+    for bad in (-1, 3600, float('nan'), '300', True):
+        with pytest.raises(ValueError):
+            a.store.pool_status('AB', bad)
+
+
+def test_generation_refresh_horizon_settings():
+    from distributed_qkdn.config.generation import settings
+    km = {'key_ttl_seconds': 3600, 'delivery_window_seconds': 300}
+    assert settings({}, km)['refresh_horizon_seconds'] == 300
+    assert settings({'refresh_ahead_seconds': 900}, km)['refresh_horizon_seconds'] == 1200
+    assert settings({}, {})['refresh_horizon_seconds'] == 30
+    for bad in (-1, 3300, float('inf'), '900', None):
+        with pytest.raises(ValueError):
+            settings({'refresh_ahead_seconds': bad}, km)
+    with pytest.raises(ValueError):
+        settings({'refresh_horizon_seconds': 10}, km)     # derived value is not a setting
+
+
+def test_generation_worker_refills_before_batch_leaves_delivery_window():
+    import threading
+    from types import SimpleNamespace
+    from distributed_qkdn.config.generation import settings
+    from distributed_qkdn.manager.generation import GenerationWorker
+    cfg = settings({'target_bits': 512, 'resume_bits': 256, 'refresh_ahead_seconds': 900},
+                   {'key_ttl_seconds': 3600, 'delivery_window_seconds': 300})
+    # Full pool by raw count, but nothing lasts beyond the 1200 s horizon.
+    pool = {'available_bits': 512, 'used_bits': 512, 'capacity_bits': 4096, 'deliverable_bits': 0}
+    seen = []
+    control = SimpleNamespace(record={'pending': None, 'blocked': False, 'mode': 'running',
+                                      'parameters': {'output_bits': 256}}, link={'tx': 'A', 'rx': 'B'})
+
+    class Client:
+        def __init__(self, name):
+            pass
+
+        def request(self, node, rp, op, payload):
+            seen.append(payload)
+            return dict(pool)
+
+        def shutdown(self):
+            pass
+    rounds = []
+    manager = SimpleNamespace(command_pending={'AB': threading.Event()}, controller_round_locks={'AB': threading.Lock()},
+                              stopped=threading.Event(), controller_controls={'AB': control}, make_client=Client,
+                              run_round_locked=lambda ident: rounds.append(ident) or
+                              {'state': 'complete', 'kma_state': 'available', 'configuration_version': 1, 'output_bits': 256})
+    w = GenerationWorker('AB', manager, cfg)
+    w.step()
+    assert rounds == ['AB'] and seen[0] == {'link': 'AB', 'horizon_seconds': 1200}
+    pool['deliverable_bits'] = 512                       # refilled beyond the horizon
+    w.step()
+    assert rounds == ['AB'] and w.status()['state'] == 'target_reached'

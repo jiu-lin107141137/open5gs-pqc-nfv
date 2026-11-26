@@ -102,9 +102,9 @@ class NodeService(BaseService):
             raise PermissionError('invalid destination')
         op, payload = request['op'], request['payload']
         if op == 'pool_status' and caller == self.controller:
-            if not isinstance(payload, dict) or set(payload) != {'link'}:
+            if not isinstance(payload, dict) or set(payload) not in ({'link'}, {'link', 'horizon_seconds'}):
                 raise ValueError('invalid pool request')
-            return self.km.store.pool_status(payload['link'])
+            return self.km.store.pool_status(payload['link'], payload.get('horizon_seconds'))
         if op == 'status' and caller == self.controller:
             return self.status()
         if op == 'ping' and caller in self.nodes and self.principal in self.nodes:
