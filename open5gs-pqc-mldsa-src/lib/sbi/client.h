@@ -78,9 +78,13 @@ typedef int (*ogs_sbi_client_cb_f)(
         int status, ogs_sbi_response_t *response, void *data);
 
 #ifdef OPEN5GS_QKDN_SBI
+#include "qkd-slot.h"
+
+/* *expires receives the grant's UNIX expiry reported by the KME, or 0 when
+ * the KME did not report one (the client then assumes a short lifetime). */
 typedef int (*ogs_sbi_qkd_psk_provider_f)(
         const char *target, char *identity, size_t identity_size,
-        unsigned char *key, size_t key_size);
+        unsigned char *key, size_t key_size, double *expires);
 
 void ogs_sbi_client_set_qkd_psk_provider(
         ogs_sbi_qkd_psk_provider_f provider);
@@ -108,19 +112,15 @@ typedef struct ogs_sbi_client_s {
     int             still_running;      /* number of running CURL handle */
 
 #ifdef OPEN5GS_QKDN_SBI
-#define OGS_SBI_QKD_SLOT_DEPTH 2
-#define OGS_SBI_QKD_IDENTITY_MAX 128
-#define OGS_SBI_QKD_KEY_SIZE 32
     /* Prefetched QKDN external PSKs for the connection-reuse mode. A key is
-     * consumed only when libcurl opens a new TLS connection to this peer.
+     * consumed only when libcurl opens a new TLS connection to this peer;
+     * keys close to their grant expiry are discarded (qkd-slot.h).
      * All fields are guarded by the QKD mutex in client.c. */
     struct {
-        int ready;                      /* keys available in slot[] */
+        ogs_sbi_qkd_slots_t slots;      /* earliest grant expiry first */
         int fetching;                   /* worker jobs queued or running */
         bool done;                      /* a fetch finished since last scan */
         bool failed;                    /* a fetch failed since last scan */
-        char identity[OGS_SBI_QKD_SLOT_DEPTH][OGS_SBI_QKD_IDENTITY_MAX];
-        unsigned char key[OGS_SBI_QKD_SLOT_DEPTH][OGS_SBI_QKD_KEY_SIZE];
     } qkd;
 #endif
 

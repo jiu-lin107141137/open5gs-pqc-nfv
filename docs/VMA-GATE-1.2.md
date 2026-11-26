@@ -148,3 +148,26 @@ VM B 不因下列情況停止矩陣，而是寫入該場 `vma.json` 的 `flags`�
 
 - 不開放 shell、任意指令或轉送；除 `logs` 外不新增 verb，`logs` 不能寫入或重啟任何東西。
 - 不在 gate 內切換連線存活上限：一份正式矩陣只用一個值，變更須改 VM A 設定並由 `status`／`prepare` 回報。
+
+## 9. 增補（2026-11-26 HTTP 400 事件後，與 NF／QKDN 修正一起部署）
+
+向下相容的新增欄位；版本號由 VM A 決定（建議 `1.2.1`）。VM B 不因欄位缺少而停止，但正式計畫只在欄位齊全時產生。
+
+- `status`／`prepare` 增加 QKDN 版本與政策來源：
+  ```json
+  "qkdn":{"running":true,"healthy":true,"kme_pool":{"a":...},
+          "build_commit":"<建置 QKDN bundle 的 commit>","config_sha256":"<deployment.json 或 open5gs_all_nf.json 的 sha256>",
+          "km_policy":{"key_ttl_seconds":3600,"delivery_window_seconds":300}},
+  "nf_qkd_policy":{"min_remaining_s":5,"assumed_lifetime_s":25}
+  ```
+  `nf_qkd_policy` 取自 NF 環境變數 `OPEN5GS_QKDN_KEY_MIN_REMAINING_S`／`OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S`（未設定即預設值）。
+  `kme_pool` 改由 `delivery_window_seconds` 門檻計算，數值會比先前略低。
+- `post-check` 的 `qkd` 增加（窗口內計數）：
+  | 欄位 | 來源 |
+  |---|---|
+  | `keys_discarded` | NF 日誌 `[QKDN-PSK] SBI client discarded expiring prefetched key` |
+  | `kme_failures_by_reason` | KME audit 行（`"event":"etsi014"`、`status`≠200），依 `operation` 與 `reason` 分組，例如 `{"dec_keys/expired":0}` |
+  | `expiry_source` | NF `prefetched key` 行的 `expiry=kme|assumed` 計數，正式場次應全為 `kme` |
+- `key_request_failures` 依 VM A 的修正（`fix/gate12-qkd-http-failure-counts` 0ed3e6f）同時計入 HTTP 非 200 與無效 200 回應。
+- `logs qkdn-manager`／`logs qkdn-node-[a-i]` 應能讀到第 3.2 節（`docs/QKD-PERFORMANCE-INTEGRATION.md`）的 JSON 行；
+  遮蔽規則不變（KME 行本身不含金鑰值）。

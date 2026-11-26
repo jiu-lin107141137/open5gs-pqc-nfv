@@ -1,5 +1,8 @@
 """Bounded synchronous ETSI GS QKD 014 HTTPS profile; one request per connection."""
+import datetime
+import hashlib
 import json
+import sys
 import sqlite3
 import threading
 import time
@@ -15,6 +18,44 @@ from distributed_qkdn.common.transport import Server, SocketEvidence, unique
 from distributed_qkdn.common.http import read_http, reject
 
 
+def utc(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+def fingerprint(master, key_id):
+    """Same value the Open5GS SBI client logs: SHA-256('<master SAE>|<key_ID>')[:12 bytes]."""
+    return hashlib.sha256(f'{master}|{key_id}'.encode()).hexdigest()[:24]
+
+
+def audit_record(node, caller, operation, status, audit, result, error, started):
+    """One safe JSON line per ETSI request: identifiers and outcome only.
+
+    Never includes key material, base64 values, request/response bodies or
+    exception text. key_IDs are public (sent in clear as the TLS PSK identity)."""
+    peer = audit.get('peer')
+    record = {'utc': utc(time.time()), 'component': 'kme', 'event': 'etsi014', 'node': node,
+              'caller': caller, 'peer': peer, 'operation': operation, 'status': status,
+              'latency_ms': round((time.monotonic()-started)*1000, 3)}
+    master = caller if operation == 'enc_keys' else peer
+    keys = []
+    if status == 200 and operation in ('enc_keys', 'dec_keys'):
+        for item in result.get('keys', []):
+            expires = item.get('key_ID_extension', {}).get('expires')
+            keys.append({'key_ID': item['key_ID'], 'fingerprint': fingerprint(master, item['key_ID']),
+                         'expires': utc(expires) if isinstance(expires, (int, float)) else None})
+    elif operation == 'dec_keys':
+        keys = [{'key_ID': i, 'fingerprint': fingerprint(master, i)} for i in audit.get('key_IDs', [])]
+    if keys:
+        record['keys'] = keys
+    if status == 200:
+        record['reason'] = 'ok'
+    elif isinstance(error, DeliveryError):
+        record['code'], record['reason'] = error.code, error.reason or error.code
+    else:
+        record['reason'] = {400: 'invalid_request', 503: 'service_unavailable'}.get(status, 'rejected')
+    return record
+
+
 class ETSIServer(Server):
     def __init__(self, identity, ksa):
         super().__init__(identity, None)
@@ -27,7 +68,8 @@ class ETSIServer(Server):
         with self.metrics_lock:
             return {'counts': {k: dict(v) for k, v in self.counts.items()}, 'recent': list(self.recent)}
 
-    def dispatch(self, caller, method, target, body):
+    def dispatch(self, caller, method, target, body, audit=None):
+        audit = {} if audit is None else audit
         path = urlsplit(target)
         parts = path.path.split('/')
         if path.scheme or path.netloc or path.fragment or len(parts) != 6 or parts[:4] != ['', 'api', 'v1', 'keys']:
@@ -37,6 +79,8 @@ class ETSIServer(Server):
         other, operation = unquote(parts[4], errors='strict'), parts[5]
         if not other or len(other)>128:
             raise ValueError('invalid SAE ID')
+        if re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', other):
+            audit['peer'] = other
         if method not in ('GET', 'POST'):
             raise ValueError('unsupported method')
         if method == 'POST':
@@ -93,6 +137,7 @@ class ETSIServer(Server):
             for ident in ids:
                 if not isinstance(ident,str) or str(uuid.UUID(ident)) != ident.lower():
                     raise ValueError('UUID required')
+            audit['key_IDs'] = ids
             return self.ksa.retrieve_keys(caller, other, ids)
         raise ValueError('invalid resource or method')
 
@@ -106,7 +151,7 @@ class ETSIServer(Server):
                 self.clients.add(connection)
             connection.do_handshake()
             caller = self.identity.verify(SocketEvidence(connection))['peer']
-            operation = 'invalid'
+            operation, audit, error, started = 'invalid', {}, None, time.monotonic()
             try:
                 start, fields, body = read_http(connection)
                 method, target, version = start.split(' ')
@@ -116,9 +161,10 @@ class ETSIServer(Server):
                     raise ValueError('JSON content type required')
                 candidate = urlsplit(target).path.rsplit('/', 1)[-1]
                 operation = candidate if candidate in ('status', 'enc_keys', 'dec_keys') else 'invalid'
-                result, status = self.dispatch(caller, method, target, body), 200
-            except DeliveryError as error:
-                status, result = error.status, {'message': error.message, 'code': error.code}
+                result, status = self.dispatch(caller, method, target, body, audit), 200
+            except DeliveryError as failure:
+                error = failure
+                status, result = failure.status, {'message': failure.message, 'code': failure.code}
             except (ValueError, KeyError, TypeError, UnicodeError, RecursionError):
                 status, result = 400, {'message': 'invalid request'}
             except (OSError, RuntimeError, sqlite3.Error):
@@ -131,6 +177,12 @@ class ETSIServer(Server):
                 item['successes'] += int(status == 200)
                 item['keys'] += count
                 self.recent.append({'time': time.time(), 'caller': caller, 'operation': operation, 'status': status, 'keys': count})
+            try:
+                node = getattr(getattr(self.ksa, 'delivery', None), 'node', None)
+                print(json.dumps(audit_record(node, caller, operation, status, audit, result, error, started),
+                                 allow_nan=False), file=sys.stdout, flush=True)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                pass  # auditing must never change the API outcome
             response = json.dumps(result, allow_nan=False).encode()
             reason = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 503: 'Service Unavailable'}[status]
             connection.settimeout(5)

@@ -15,10 +15,28 @@ from .material import select, consume
 
 
 class DeliveryError(ValueError):
-    def __init__(self, status, message, code='delivery_rejected'):
+    def __init__(self, status, message, code='delivery_rejected', reason=None):
         super().__init__(message)
         self.status, self.message = status, message
         self.code = code if isinstance(code, str) and code in KEY_FAILURE_CODES else 'delivery_rejected'
+        # Fixed audit-only label (never sent to the SAE): missing, expired,
+        # delivered, unauthorized, not_ready, ...
+        self.reason = reason if reason in GRANT_FAILURE_REASONS else None
+
+
+GRANT_FAILURE_REASONS = frozenset({'missing', 'expired', 'delivered', 'unauthorized', 'not_ready'})
+
+
+def grant_failure_reason(row, master, slave):
+    if not row:
+        return 'missing'
+    if (row['master'], row['slave']) != (master, slave):
+        return 'unauthorized'
+    if row['state'] == 'expired' or row['expires'] <= time.time():
+        return 'expired'
+    if row['state'] == 'delivered':
+        return 'delivered'
+    return 'not_ready'
 
 
 class Delivery:
@@ -214,9 +232,15 @@ class Delivery:
             self.store._expire()
             rows = [self.store.db.execute('SELECT * FROM grants WHERE id=?', (ident,)).fetchone() for ident in ids]
             if any(row and (row['master'], row['slave']) != (master, slave) for row in rows):
-                raise DeliveryError(401, 'key unavailable or not authorized for this SAE pair', 'key_unavailable_or_unauthorized')
+                raise DeliveryError(401, 'key unavailable or not authorized for this SAE pair', 'key_unavailable_or_unauthorized',
+                                    'unauthorized')
             if any(not row or row['state'] != 'ready' for row in rows):
-                raise DeliveryError(400, 'one or more keys specified are not found on KME', 'key_unavailable_or_unauthorized')
-            keys = [{'key_ID': row['id'], 'key': base64.b64encode(row['material']).decode()} for row in rows]
+                reason = next(grant_failure_reason(row, master, slave) for row in rows if not row or row['state'] != 'ready')
+                raise DeliveryError(400, 'one or more keys specified are not found on KME', 'key_unavailable_or_unauthorized',
+                                    reason)
+            # key_ID_extension.expires: the grant's UNIX expiry, so an SAE that holds
+            # keys before use can discard them in time (ETSI 014 extension object).
+            keys = [{'key_ID': row['id'], 'key_ID_extension': {'expires': row['expires']},
+                     'key': base64.b64encode(row['material']).decode()} for row in rows]
             self.store.db.executemany("UPDATE grants SET state='delivered',material=NULL WHERE id=?", [(ident,) for ident in ids])
             return {'keys': keys}

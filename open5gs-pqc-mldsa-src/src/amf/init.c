@@ -28,12 +28,16 @@
 
 static int amf_qkdn_psk_provider(
         const char *target, char *identity, size_t identity_size,
-        unsigned char *key, size_t key_size)
+        unsigned char *key, size_t key_size, double *expires)
 {
     amf_qkdn_key_t qkd_key = {0};
     int rv = OGS_ERROR;
     (void)target;
 
+    /* The legacy AMF pilot client does not parse grant expiry; the SBI
+     * client then assumes OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S. */
+    if (expires)
+        *expires = 0;
     if (!identity || identity_size < sizeof(qkd_key.key_id) ||
             !key || key_size < sizeof(qkd_key.bytes))
         return OGS_ERROR;
