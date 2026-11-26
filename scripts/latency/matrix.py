@@ -13,25 +13,50 @@ import json
 from pathlib import Path
 
 from .runtime import utc_iso
-from .vma import GateError, VmaGate, post_check_flags
+from .vma import PROFILES, GateError, VmaGate, gate_minor, post_check_flags
 
 PROFILE_PAIR = ('classical', 'pqc')
+# Williams Latin square for 4 profiles: each profile once per position and each
+# ordered pair adjacent exactly once over the 4 rows (carry-over balanced).
+WILLIAMS4 = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
 
 
-def make_plan(ues_list, repeats, duration, interval, gnb_variant, mode) -> dict:
-    """Per N (in the given order): rep r runs both profiles, order alternating
-    C,P / P,C / C,P ... (ABBA-style) to spread time drift over both groups."""
+def make_plan(ues_list, repeats, duration, interval, gnb_variant, mode,
+              profiles=PROFILE_PAIR, conn_max_age_s=None) -> dict:
+    """Two profiles: per N, rep r runs both, order alternating C,P / P,C / C,P ...
+    (ABBA-style) to spread time drift over both groups.  Four profiles: each
+    (N, rep) block runs all four in the next row of a Williams Latin square,
+    the row counter running on across N, so position and carry-over effects
+    are spread evenly over the whole matrix."""
+    profiles = tuple(profiles)
+    if any(p not in PROFILES for p in profiles) or len(set(profiles)) != len(profiles):
+        raise ValueError(f'bad profiles {profiles}')
+    if len(profiles) not in (2, 4):
+        raise ValueError('a plan has 2 or 4 profiles')
     entries = []
+    block = 0
     for n in ues_list:
         for r in range(1, repeats + 1):
-            pair = PROFILE_PAIR if r % 2 == 1 else PROFILE_PAIR[::-1]
-            for prof in pair:
+            if len(profiles) == 2:
+                order = profiles if r % 2 == 1 else profiles[::-1]
+            else:
+                order = [profiles[i] for i in WILLIAMS4[block % 4]]
+            block += 1
+            for prof in order:
                 entries.append({'idx': len(entries) + 1, 'profile': prof, 'ues': n, 'rep': r})
+    if len(profiles) == 2:
+        rule = f'per N: rep odd = {profiles[0]},{profiles[1]}; rep even = {profiles[1]},{profiles[0]}'
+    else:
+        rule = ('per (N, rep) block: Williams Latin square row (block index mod 4) over '
+                + ','.join(profiles) + '; rows ' + ' / '.join(''.join('ABCD'[i] for i in w) for w in WILLIAMS4))
     body = {'version': 1, 'created_utc': utc_iso(dt.datetime.now(dt.timezone.utc).timestamp()),
             'mode': mode, 'gnb_variant': gnb_variant, 'duration_s': duration,
             'interval_s': interval, 'ues_list': list(ues_list), 'repeats': repeats,
-            'order_rule': 'per N: rep odd = classical,pqc; rep even = pqc,classical',
-            'entries': entries}
+            'order_rule': rule, 'entries': entries}
+    if profiles != PROFILE_PAIR or conn_max_age_s is not None:
+        body['version'] = 2
+        body['profiles'] = list(profiles)
+        body['conn_max_age_s'] = conn_max_age_s
     body['sha256'] = plan_hash(body)
     return body
 
@@ -83,7 +108,9 @@ def run_matrix(plan: dict, gate: VmaGate, rep_dir_fn, run_fn, preflight_fn, log=
             return {'stopped': 'status', 'entry': e, 'run_id': run_id, 'error': str(ex),
                     'results': results}
         try:
-            prep = gate.prepare(e['profile'], run_id, e['ues'])
+            prep = gate.prepare(e['profile'], run_id, e['ues'],
+                                gate_v12=gate_minor(st) >= (1, 2),
+                                conn_max_age_s=plan.get('conn_max_age_s'))
         except (GateError, ValueError) as ex:
             # VM A may already have rebuilt the core / started monitoring for this run_id
             ab = None
@@ -112,7 +139,7 @@ def run_matrix(plan: dict, gate: VmaGate, rep_dir_fn, run_fn, preflight_fn, log=
             vma['post_check'] = gate.post_check(run_id, res['t0_utc'], res['end_utc'],
                                                 res['pdu_ok_count'])
             vma['vma_ok'] = True
-            vma['flags'] = post_check_flags(st, vma['post_check'])
+            vma['flags'] = post_check_flags(st, vma['post_check'], e['profile'])
         except (GateError, ValueError) as ex:
             vma['post_check_error'] = str(ex)
             (run_dir / 'vma.json').write_text(json.dumps(vma, indent=2))

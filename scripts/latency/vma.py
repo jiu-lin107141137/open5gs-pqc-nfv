@@ -1,4 +1,5 @@
-"""VM B client for the VM A restricted gate (docs/VMA-GATE-INTERFACE.md v1).
+"""VM B client for the VM A restricted gate (docs/VMA-GATE-INTERFACE.md v1;
+gate >= 1.2 adds the qkd / pqc-qkd profiles, docs/VMA-GATE-1.2.md).
 
 Only the four verbs of the interface are ever sent.  Every argument is
 validated locally with the same patterns the gate uses, every call (request,
@@ -17,7 +18,9 @@ from pathlib import Path
 from .runtime import utc_iso
 
 GATE_VERSION = '1'
-PROFILE_RE = re.compile(r'^(classical|pqc)$')
+PROFILES = ('classical', 'pqc', 'qkd', 'pqc-qkd')
+QKD_PROFILES = ('qkd', 'pqc-qkd')
+PROFILE_RE = re.compile(r'^(classical|pqc|qkd|pqc-qkd)$')
 RUN_ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{5,80}$')
 UTC_RE = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$')
 INT_RE = re.compile(r'^\d{1,7}$')
@@ -31,22 +34,37 @@ TIMEOUTS = {'status': 30, 'prepare': 900, 'post-check': 300, 'abort': 120}
 EXIT_MEANING = {0: 'ok', 1: 'step failed', 2: 'bad argument / not allowed', 3: 'busy'}
 
 
-# Expected TLS evidence per profile (normalised: lower-case, alphanumerics only)
+# Expected TLS evidence per profile (normalised: lower-case, alphanumerics only,
+# so OpenSSL's "x25519" and "X25519" compare equal).  cipher/psk/kex are
+# reported from gate 1.2 on and are required there; QKD profiles need 1.2.
+CIPHER = 'tlsaes256gcmsha384'
 TLS_EXPECT = {
     'classical': {'protocol': 'tlsv13', 'group': lambda g: g == 'x25519',
-                  'signature': lambda x: 'rsapss' in x,
+                  'signature': lambda x: 'rsapss' in x, 'verification': 'ok',
+                  'psk': 'no', 'kex': 'dhe',
                   'text': 'TLSv1.3, group X25519, RSA-PSS signature'},
     'pqc': {'protocol': 'tlsv13', 'group': lambda g: g == 'x25519mlkem768',
-            'signature': lambda x: 'mldsa65' in x,
+            'signature': lambda x: 'mldsa65' in x, 'verification': 'ok',
+            'psk': 'no', 'kex': 'dhe',
             'text': 'TLSv1.3, group X25519MLKEM768, ML-DSA-65 signature'},
+    'qkd': {'protocol': 'tlsv13', 'group': lambda g: g == 'none',
+            'signature': lambda x: x == 'none', 'verification': 'psk',
+            'psk': 'yes', 'kex': 'pskke',
+            'text': 'TLSv1.3, QKDN PSK only (psk_ke, group none, no certificate)'},
+    'pqc-qkd': {'protocol': 'tlsv13', 'group': lambda g: g == 'x25519mlkem768',
+                'signature': lambda x: x == 'none', 'verification': 'psk',
+                'psk': 'yes', 'kex': 'pskdheke',
+                'text': 'TLSv1.3, QKDN PSK + X25519MLKEM768 (psk_dhe_ke, no certificate)'},
 }
+# normalised KEX label of each profile, as used in post-check tls_handshakes.by_kex
+KEX_OF = {'classical': 'dhe', 'pqc': 'dhe', 'qkd': 'psk_ke', 'pqc-qkd': 'psk_dhe_ke'}
 
 
 def _norm(v) -> str:
     return re.sub(r'[^a-z0-9]', '', str(v or '').lower())
 
 
-def tls_evidence_problems(profile: str, ev: dict) -> list[str]:
+def tls_evidence_problems(profile: str, ev: dict, v12: bool = False) -> list[str]:
     exp = TLS_EXPECT[profile]
     probs = []
     if not isinstance(ev, dict):
@@ -57,8 +75,15 @@ def tls_evidence_problems(profile: str, ev: dict) -> list[str]:
         probs.append(f'tls group {ev.get("group")!r} does not match {profile}')
     if not exp['signature'](_norm(ev.get('signature'))):
         probs.append(f'tls signature {ev.get("signature")!r} does not match {profile}')
-    if _norm(ev.get('verification')) != 'ok':
+    if _norm(ev.get('verification')) != exp['verification']:
         probs.append(f'tls verification {ev.get("verification")!r}')
+    if v12 or profile in QKD_PROFILES:
+        if _norm(ev.get('cipher')) != CIPHER:
+            probs.append(f'tls cipher {ev.get("cipher")!r} is not TLS_AES_256_GCM_SHA384')
+        if _norm(ev.get('psk')) != exp['psk']:
+            probs.append(f'tls psk {ev.get("psk")!r} does not match {profile}')
+        if _norm(ev.get('kex')) != exp['kex']:
+            probs.append(f'tls kex {ev.get("kex")!r} does not match {profile}')
     if probs:
         probs.append(f'expected {exp["text"]}')
     return probs
@@ -72,8 +97,15 @@ def gate_minor(status: dict) -> tuple[int, int]:
     return (parts + [0, 0])[0], (parts + [0, 0])[1]
 
 
-def post_check_flags(status: dict, post: dict) -> list[str]:
-    """Record-and-flag (never stop): SBI capture fields of gate >= 1.1 and VM A warnings."""
+def _count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def post_check_flags(status: dict, post: dict, profile: str | None = None) -> list[str]:
+    """Record-and-flag (never stop): SBI capture fields of gate >= 1.1, TLS/QKD
+    accounting of gate >= 1.2 and VM A warnings.  A flagged run is kept and
+    reported as such; the analysis decides whether it is excluded (a run with
+    qkd_fallback is never pooled with clean QKD runs)."""
     flags = []
     if gate_minor(status) >= (1, 1):
         if not post.get('sbi_bytes_file') or not post.get('sbi_pcap_file'):
@@ -83,9 +115,51 @@ def post_check_flags(status: dict, post: dict) -> list[str]:
             flags.append('sbi_capture_drops_unknown')
         elif d > 0:
             flags.append('sbi_capture_drops')
+    if gate_minor(status) >= (1, 2) and profile:
+        flags += _tls_qkd_flags(profile, post)
     if post.get('warnings'):
         flags.append('vma_post_check_warnings')
     return flags
+
+
+def _tls_qkd_flags(profile: str, post: dict) -> list[str]:
+    flags = []
+    hs = post.get('tls_handshakes')
+    if not isinstance(hs, dict) or not isinstance(hs.get('by_kex'), dict):
+        return ['tls_handshakes_missing']
+    by_kex = {k: _count(v) for k, v in hs['by_kex'].items()}
+    want = KEX_OF[profile]
+    if any(v is None for v in by_kex.values()):
+        flags.append('tls_handshakes_missing')
+    if any(k != want and v for k, v in by_kex.items()):
+        flags.append('tls_kex_mismatch')
+    if _count(hs.get('other_cipher')) != 0:
+        flags.append('tls_cipher_mismatch' if _count(hs.get('other_cipher')) else 'tls_handshakes_missing')
+    if _count(hs.get('failed')):
+        flags.append('tls_handshake_failures')
+    psk_yes, psk_no = _count(hs.get('psk_yes')), _count(hs.get('psk_no'))
+    q = post.get('qkd')
+    if profile not in QKD_PROFILES:
+        if psk_yes:
+            flags.append('unexpected_psk')
+        return flags
+    if psk_no:
+        flags.append('qkd_fallback')            # a non-PSK handshake in a QKD run
+    if not isinstance(q, dict):
+        return flags + ['qkd_evidence_missing']
+    if _count(q.get('fallback_handshakes')):
+        flags.append('qkd_fallback')
+    if _count(q.get('key_request_failures')) or _count(q.get('no_prefetched_key')) \
+            or _count(q.get('certificate_refused')):
+        flags.append('qkd_key_failures')
+    consumed = _count(q.get('keys_consumed'))
+    if consumed is None:
+        flags.append('qkd_evidence_missing')
+    elif consumed != (by_kex.get(want) or 0):
+        flags.append('qkd_key_count_mismatch')  # every new PSK connection consumes one key
+    if not post.get('qkdn_resources_file') or not post.get('km_traffic_file'):
+        flags.append('qkdn_files_missing')
+    return sorted(set(flags), key=flags.index)
 
 
 class GateError(Exception):
@@ -170,7 +244,15 @@ class VmaGate:
             raise GateError(f'VM A busy={j.get("busy")} maintenance={j.get("maintenance")}')
         return j
 
-    def prepare(self, profile: str, run_id: str, expect_subscribers: int) -> dict:
+    def prepare(self, profile: str, run_id: str, expect_subscribers: int,
+                gate_v12: bool = False, conn_max_age_s: int | None = None) -> dict:
+        """gate_v12: the gate reported version >= 1.2 (cipher/psk/kex and
+        conn_policy are then required).  conn_max_age_s: the plan's value,
+        which VM A's conn_policy must equal (None = plan does not fix it)."""
+        if profile in QKD_PROFILES and not gate_v12:
+            raise GateError(f'profile {profile} needs gate >= 1.2')
+        if conn_max_age_s is not None and not gate_v12:
+            raise GateError('a plan with conn_max_age_s needs gate >= 1.2')
         j = self.call('prepare', profile, run_id)
         problems = []
         if j.get('run_id') != run_id:
@@ -184,7 +266,18 @@ class VmaGate:
         b = j.get('baseline') or {}
         if b.get('amf_registered_ues') != 0 or b.get('smf_sessions') != 0:
             problems.append(f'baseline not zero: {b}')
-        problems += tls_evidence_problems(profile, j.get('tls_evidence'))
+        problems += tls_evidence_problems(profile, j.get('tls_evidence'), gate_v12)
+        if gate_v12:
+            cp = j.get('conn_policy') or {}
+            age = _count(cp.get('max_age_s'))
+            if age is None:
+                problems.append(f'conn_policy.max_age_s missing: {cp}')
+            elif conn_max_age_s is not None and age != conn_max_age_s:
+                problems.append(f'conn_policy.max_age_s {age} != plan {conn_max_age_s}')
+            if cp.get('fresh_per_request') is not False:
+                problems.append(f'conn_policy.fresh_per_request must be false: {cp}')
+            if profile in QKD_PROFILES and (j.get('qkdn') or {}).get('healthy') is not True:
+                problems.append(f'qkdn not healthy: {j.get("qkdn")}')
         sub = j.get('subscribers') or {}
         if not isinstance(sub.get('count'), int) or sub['count'] < expect_subscribers:
             problems.append(f'subscribers {sub} < {expect_subscribers}')

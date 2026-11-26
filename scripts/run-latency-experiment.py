@@ -292,7 +292,7 @@ def run_matrix_cmd(a, root: Path) -> int:
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--profile', choices=['classical', 'pqc'],
+    ap.add_argument('--profile', choices=['classical', 'pqc', 'qkd', 'pqc-qkd'],
                     help='expected TLS profile on VM A (label only; VM A verifies TLS)')
     ap.add_argument('--ues', type=int, help='number of distinct IMSIs (1..100)')
     ap.add_argument('--duration', type=float, default=300.0, help='window length s (default 300)')
@@ -327,6 +327,11 @@ def main():
     g = ap.add_argument_group('matrix / VM A gate (docs/VMA-GATE-INTERFACE.md)')
     g.add_argument('--make-plan', metavar='OUT.json', help='write an ordered matrix plan and exit')
     g.add_argument('--ues-list', default='1,10,20,30,40,50,60,70,80,90,100')
+    g.add_argument('--profiles', default='classical,pqc',
+                   help='plan profiles: classical,pqc or all four '
+                        '(classical,pqc,qkd,pqc-qkd; QKD profiles need gate >= 1.2)')
+    g.add_argument('--conn-max-age-s', type=int, default=None,
+                   help='SBI connection max age VM A must report in prepare (gate >= 1.2)')
     g.add_argument('--matrix', metavar='PLAN.json', help='run a plan with the VM A gate')
     g.add_argument('--max-runs', type=int, default=None, help='stop after this many runs')
     g.add_argument('--vma-user', default=None, help='VM A account running the gate')
@@ -352,8 +357,14 @@ def main():
             ap.error('formal plan requires --duration 300')
         if not variant_allowed(a.gnb_variant, a.formal):
             ap.error(f'gNB variant {a.gnb_variant} not allowed in formal mode')
-        plan = mx.make_plan(ues, a.repeats, a.duration, a.interval, a.gnb_variant,
-                            'formal' if a.formal else 'trial')
+        if a.conn_max_age_s is not None and a.conn_max_age_s < 0:
+            ap.error('--conn-max-age-s must be >= 0')
+        try:
+            plan = mx.make_plan(ues, a.repeats, a.duration, a.interval, a.gnb_variant,
+                                'formal' if a.formal else 'trial',
+                                tuple(a.profiles.split(',')), a.conn_max_age_s)
+        except ValueError as ex:
+            ap.error(str(ex))
         Path(a.make_plan).write_text(json.dumps(plan, indent=2))
         print(f'plan: {len(plan["entries"])} runs, sha256 {plan["sha256"][:12]} -> {a.make_plan}')
         for e in plan['entries'][:8]:
