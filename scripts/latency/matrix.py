@@ -73,11 +73,15 @@ def load_plan(path: Path) -> dict:
     return plan
 
 
-def run_done(run_dir: Path) -> bool:
+def run_done(run_dir: Path, plan_sha256: str | None = None) -> bool:
+    """plan_sha256 given: only a run made by that plan counts (an older plan's run in
+    the same <profile>/<N>/<rep> directory, e.g. a gate 1.1 trial, is not reused)."""
     try:
         st = json.loads((run_dir / 'status.json').read_text())
         v = json.loads((run_dir / 'vma.json').read_text())
     except (FileNotFoundError, json.JSONDecodeError):
+        return False
+    if plan_sha256 is not None and v.get('plan_sha256') != plan_sha256:
         return False
     return st.get('status') == 'COMPLETED' and v.get('vma_ok') is True
 
@@ -90,7 +94,7 @@ def run_matrix(plan: dict, gate: VmaGate, rep_dir_fn, run_fn, preflight_fn, log=
     results = []
     for e in plan['entries']:
         d = rep_dir_fn(e)
-        if any(run_done(p) for p in d.glob('*') if p.is_dir()):
+        if any(run_done(p, plan['sha256']) for p in d.glob('*') if p.is_dir()):
             log(f'[{e["idx"]}] {e["profile"]} N={e["ues"]} rep{e["rep"]}: already done; skip')
             continue
         if max_runs is not None and done_now >= max_runs:

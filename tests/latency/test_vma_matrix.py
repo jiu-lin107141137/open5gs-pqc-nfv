@@ -124,6 +124,23 @@ class MatrixTests(unittest.TestCase):
         vj = json.loads(next((self.tmp / 'runs').glob('*/*/vma.json')).read_text())
         self.assertTrue(vj['vma_ok'])
 
+    def test_other_plans_runs_not_reused(self):
+        old = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal')
+        run_fn, rep, calls = self.runner([])
+        mx.run_matrix(old, gate(self.tmp), rep, run_fn, lambda e: [], lambda *_: None)
+        self.assertEqual(len(calls), 2)
+        new = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal', conn_max_age_s=0)
+        self.assertNotEqual(new['sha256'], old['sha256'])
+        os.environ['FAKE_GATE_VERSION'] = '1.2.0'
+        import time
+        time.sleep(1.1)                                    # run_id has 1 s resolution
+        try:
+            r = mx.run_matrix(new, gate(self.tmp), rep, run_fn, lambda e: [], lambda *_: None)
+        finally:
+            os.environ.pop('FAKE_GATE_VERSION')
+        self.assertIsNone(r['stopped'])
+        self.assertEqual(len(calls), 4)                    # same directories, new plan -> run again
+
     def test_sbi_fields_recorded_and_flagged_not_stopping(self):
         import os
         plan = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal')
