@@ -71,6 +71,6 @@
     {"id":"SAE-NSSF","node":"H","peers":["SAE-NRF","SAE-AMF","SAE-SMF","SAE-AUSF","SAE-UDM","SAE-UDR","SAE-PCF","SAE-BSF"]},
     {"id":"SAE-BSF","node":"I","peers":["SAE-NRF","SAE-AMF","SAE-SMF","SAE-AUSF","SAE-UDM","SAE-UDR","SAE-PCF","SAE-NSSF"]}
   ],
-  "generation": {"enabled":true,"target_bits":32768,"resume_bits":24576,"round_interval_seconds":1,"poll_seconds":10,"retry_seconds":1},
+  "generation": {"enabled":true,"target_bits":32768,"resume_bits":24576,"round_interval_seconds":1,"poll_seconds":10,"retry_seconds":1,"refresh_ahead_seconds":900},
   "dashboard": {"enabled":false,"port":8767,"telemetry_interval_seconds":1,"stale_after_seconds":4,"offline_after_seconds":12}
 }

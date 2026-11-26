@@ -187,16 +187,30 @@ class Store:
                     result[row['link']][row['state']] = {'count': row['count'], 'bits': row['bits']}
             return result
 
-    def pool_status(self, link):
+    def pool_status(self, link, horizon_seconds=None):
+        """horizon_seconds given: deliverable_bits counts available material that
+        still has more than that many seconds left. Keys inside the delivery
+        window are 'available' but enc_keys no longer hands them out, so the
+        generator must not treat them as stock (2026-11-27 trial outage)."""
         if link not in self.links:
             raise ValueError('unknown link')
+        if horizon_seconds is not None and (type(horizon_seconds) not in (int, float)
+                or not math.isfinite(horizon_seconds)
+                or not 0 <= horizon_seconds < self.policy['key_ttl_seconds']):
+            raise ValueError('invalid pool horizon')
         with self.lock, self.db:
             self._expire()
             rows = self.db.execute('SELECT state,COALESCE(SUM(bits),0) AS bits FROM keys WHERE link=? GROUP BY state', (link,)).fetchall()
             counts = {row['state']: row['bits'] for row in rows}
-            return {'node': self.node, 'link': link, 'available_bits': counts.get('available', 0),
-                    'used_bits': sum(n for state, n in counts.items() if state not in ('consumed', 'expired')),
-                    'capacity_bits': self.policy['capacity_bits']}
+            result = {'node': self.node, 'link': link, 'available_bits': counts.get('available', 0),
+                      'used_bits': sum(n for state, n in counts.items() if state not in ('consumed', 'expired')),
+                      'capacity_bits': self.policy['capacity_bits']}
+            if horizon_seconds is not None:
+                result['horizon_seconds'] = horizon_seconds
+                result['deliverable_bits'] = self.db.execute(
+                    "SELECT COALESCE(SUM(bits),0) FROM keys WHERE link=? AND state='available' AND expires>?",
+                    (link, self.clock()+horizon_seconds)).fetchone()[0]
+            return result
 
     def close(self):
         with self.lock:

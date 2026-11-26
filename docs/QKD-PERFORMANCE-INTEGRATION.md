@@ -70,6 +70,25 @@ grant 繼承材料的 expires 減 1 秒，所以新發的 grant 常只剩約 30 
   [QKDN-PSK] SBI client discarded expiring prefetched key fingerprint=<24 hex> remaining_s=<s> peer=<fqdn>
   ```
 
+### 3.1.1 產生器的補鑰門檻（2026-11-27 試跑中斷後的修正）
+
+事件：試跑 trial-expiryfix（VM B 2026-11-26T18:07Z，pqc-qkd）10 UE 全部註冊逾時，NF 日誌為 `QKDN key request returned HTTP 503`，
+post-check `kme_failures_by_reason` = `enc_keys/insufficient_local_keys` 88 次，淘汰 0、`dec_keys` 失敗 0（過期修正本身有效）。
+前兩場 classical／pqc 不取鑰，但各節點 `kme_pool`（已排除最後 300 s）在約 4 分鐘內由約 600 降到 35～180。
+
+原因：產生器（`manager/generation.py`）以 `available_bits` 判斷是否補鑰，它包含已進入發送門檻（最後 `delivery_window_seconds`）、
+`enc_keys` 不再發出的材料。每條鏈路補到 `target_bits`（128 把）就停；沒有消耗時這一批會一起老化，一起進入最後 300 s，
+這段時間產生器認為池是滿的，KME 卻無鑰可發，最長約 300 s 中斷（大約每小時一次，時間點取決於該批產生時刻）。
+舊設定（門檻約 30 s）有同樣缺陷，只是中斷較短；第 3.1 節把門檻改成 300 s 後才變得明顯。
+
+修正：
+- `pool_status` 接受 `horizon_seconds`，回傳 `deliverable_bits`（剩餘 > horizon 的 available 材料）；產生器以它做 target／resume 判斷。
+  容量檢查（`used_bits`）不變。
+- 新增 `generation.refresh_ahead_seconds`（預設 0），horizon = 發送門檻 + refresh_ahead，須小於 TTL。
+  `open5gs_all_nf.json` 設 **900**：horizon 1200 s，舊批在仍可發送時（還剩 300～1200 s）就開始補新的一批；
+  35 條 256 bit／輪的鏈路每輪 1 把、輪距 1 s，此次觀察約 0.3 把／s／鏈路，補滿 128 把約 400～450 s，小於 900 s。
+- 代價：閒置時每批材料在約 2400 s 時被新的一批取代，舊批仍會先被用掉（enc_keys 取最舊），沒用到的到 TTL 才過期，只影響材料使用率。
+
 ### 3.2 KME／manager 的安全日誌（docker logs 可讀）
 
 KME 每個 ETSI 014 請求輸出一行 JSON 到 stdout（不含金鑰、material、base64、HTTP 內容或例外文字）：
@@ -128,6 +147,12 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
    - 已運作一段時間的舊 pool：QKDN 先運作 ≥ 1 小時（材料接近 TTL）再測，不只測剛啟動的池。
    - qkd 與 pqc-qkd 各跑 ≥ 300 s 的 10 UE 診斷：KME audit 的 `dec_keys` 失敗為 0；NF 的 connection key 數 = PSK 握手數（窗口邊界除外）。
    - `docker logs qkd-perf-qkdn-*` 可讀到 start／health 與 etsi014 行，且不含 `"key":`、base64 金鑰或 `PRIVATE KEY`。
+10. 補鑰門檻（第 3.1.1 節）：
+   - 單元：QKDN `pytest tests/test_grant_expiry_audit.py tests/test_distributed_generation.py`。
+   - 整合：新 bundle 啟動並補滿後，不取鑰閒置 ≥ 1 小時（越過第一批的 TTL−1200 s 與 TTL−300 s 時刻），
+     每 60 s 記錄各節點 `kme_pool`／各鏈路 `deliverable_bits`：任何時刻各鏈路可發送數都不應降到 0；
+     接著在這段時間內跑 qkd 與 pqc-qkd 10 UE 診斷，`enc_keys/insufficient_local_keys` 應為 0。
+   - manager `status` 的 `generation.settings` 應顯示 `refresh_ahead_seconds`=900、`refresh_horizon_seconds`=1200。
 
 ## 7. 已知限制
 
@@ -138,5 +163,6 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
 - 存活上限在新請求嘗試沿用連線時才檢查，不是背景定時重連；沒有定期 outgoing 請求的 NF（例如 NRF）不會重建。
 - QKDN（manager + 9 KME）與核心在同一台 VM，閒置約 0.22 顆 vCPU、290 MiB（峰值約 0.75 顆），會與 NF 競爭 CPU，報告須註明。
 - `delivery_window_seconds`=300 會讓剩餘不到 300 s 的材料不再發給 NF（約 TTL 的 8%），只影響金鑰使用率，不影響安全性。
+- `refresh_ahead_seconds`=900 讓閒置的池約每 2400 s 換一批（第 3.1.1 節），QKDN 產生負載因此增加，屬 QKDN 元件 CPU，不計入 NF。
 - 預取深度固定為 2；若同一目標在補充完成前（毫秒級）需要第 3 條新連線，該握手會被拒絕並記錄 `No prefetched QKD key`。
 - QKDN 為模擬，不代表資訊理論安全。

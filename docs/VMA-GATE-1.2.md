@@ -171,3 +171,13 @@ VM B 不因下列情況停止矩陣，而是寫入該場 `vma.json` 的 `flags`�
 - `key_request_failures` 依 VM A 的修正（`fix/gate12-qkd-http-failure-counts` 0ed3e6f）同時計入 HTTP 非 200 與無效 200 回應。
 - `logs qkdn-manager`／`logs qkdn-node-[a-i]` 應能讀到第 3.2 節（`docs/QKD-PERFORMANCE-INTEGRATION.md`）的 JSON 行；
   遮蔽規則不變（KME 行本身不含金鑰值）。
+
+### 9.1 增補（2026-11-27 試跑 HTTP 503 中斷後）
+
+- `status`／`prepare` 的 `qkdn` 增加產生器政策（取自 QKDN 設定的 `generation`）：
+  ```json
+  "generation_policy":{"target_bits":32768,"resume_bits":24576,"refresh_ahead_seconds":900,"refresh_horizon_seconds":1200}
+  ```
+- 建議同時回報各節點的最小鏈路可發送數 `kme_pool_min_link`（`/status` 各 peer `stored_key_count` 的最小值），
+  正式矩陣的 pre-check 若任一節點為 0 應拒絕開始（以 `qkdn_pool_empty` 失敗，不重試）。
+- `enc_keys/insufficient_local_keys` 計入 `kme_failures_by_reason`（已實作）；VM B 經 `key_request_failures` 標為 `qkd_key_failures`。

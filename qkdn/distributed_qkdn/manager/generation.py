@@ -41,11 +41,13 @@ class GenerationWorker:
             for node in (control.link['tx'], control.link['rx']):
                 client = manager.make_client(node)
                 try:
-                    pools.append(client.request(node, 'deployment', 'pool_status', {'link': ident}))
+                    pools.append(client.request(node, 'deployment', 'pool_status',
+                                                {'link': ident, 'horizon_seconds': cfg['refresh_horizon_seconds']}))
                 finally:
                     client.shutdown()
             output = record['parameters']['output_bits']
-            available = [pool['available_bits'] for pool in pools]
+            # Stock = material that stays deliverable beyond the refresh horizon.
+            available = [pool.get('deliverable_bits', pool['available_bits']) for pool in pools]
             # Target hysteresis requires room at both endpoints. Asymmetric pools
             # cannot be repaired by overfilling the fuller endpoint.
             if self.full and max(available) <= cfg['resume_bits']:
