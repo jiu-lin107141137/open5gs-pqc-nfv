@@ -83,6 +83,9 @@ TS_RE = re.compile(r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s')
 NEEDLES = {'keys_consumed': '[QKDN-PSK] SBI client connection key identity fingerprint=',
            'prefetched': '[QKDN-PSK] SBI client prefetched key identity fingerprint=',
            'key_request_failures': 'QKDN key request failed',
+           'key_http_errors': 'QKDN key request returned HTTP',      # e.g. HTTP 400 on an expired grant
+           'key_invalid_response': 'QKDN key API returned an invalid key response',
+           'keys_discarded': '[QKDN-PSK] SBI client discarded expiring prefetched key',
            'no_prefetched_key': 'No prefetched QKD key',
            'certificate_refused': 'Certificate handshake refused for QKD SBI peer',
            'handshake_failed': 'SBI TLS handshake failed'}
