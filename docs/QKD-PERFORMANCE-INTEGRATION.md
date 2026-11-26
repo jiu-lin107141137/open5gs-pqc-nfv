@@ -74,12 +74,19 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
 4. 每組各起一次核心，確認：NF 環境 `OGS_TLS_PROFILE` 正確；握手日誌的 Group、Cipher、PSK、KEX 符合第 5 節的預期。
 5. connection-reuse 檢查（qkd 組，`OPEN5GS_SBI_CONN_MAX_AGE_S=0`）：10 UE 註冊後握手數應與 classical 同量級（約十幾次），而非隨請求數增加。
 6. 時間門檻檢查（任一組，`OPEN5GS_SBI_CONN_MAX_AGE_S=60`，300 s）：握手數約為「連線數 × 300/60」。
-7. 只接受 PSK：qkd 組讓某 NF 的 `dec_keys` 失敗（例如暫停其 KME），該連線應失敗並出現 `Certificate handshake refused`，不得出現 `PSK=no` 的成功握手。
+7. 只接受 PSK，分兩個情境驗收（兩者都不得出現 `PSK=no` 的成功握手）：
+   - 7a KME 故障：qkd 組讓某 NF 的 `dec_keys` 失敗（例如暫停其 KME）。server PSK callback 取不到金鑰即回傳失敗，
+     TLS 直接中止（例如 `SSL routines::bad extension`），不會進入憑證驗證，因此**不會**出現 `Certificate handshake refused`。
+   - 7b 憑證回退：讓 QKD client 連到只有憑證、沒有 PSK 的 TLS server，client 應拒絕並記錄 `Certificate handshake refused`。
 8. 跨 VM：QKDN overlay 為 WSL 移除了 AMF 38412/sctp 對外埠；VM A 需以自己的 overlay 恢復（VM B 的 gNB 從 192.168.83.130 連入）。
 
 ## 7. 已知限制
 
-- VM B 只做了編譯檢查（暫時容器：Ubuntu 24.04／OpenSSL 3.0、Debian 13／OpenSSL 3.5，含與不含 `-DOPEN5GS_QKDN_SBI`）與
-  PSK 冒煙測試（OpenSSL 3.0 與 3.5.9：psk_dhe_ke、psk_ke、金鑰不符）；未在 VM A 的 OpenSSL 3.5.4／libcurl 8.16 下建置或執行 NF。
+- 2026-11-26 VM A 以 b1dae1b（OpenSSL 3.5.4／libcurl 8.16.0）完成第 1～7 項：四組握手參數符合第 5 節、
+  10 UE 連線沿用（qkd／classical 各新增 11 次握手）、60 秒上限 300 秒內 8 條連線各重建 5 次、7a／7b 均 fail-closed。
+  第 8 項只確認埠發布與監聽，跨 VM 實際接入待測。
+- classical 的日誌 Group 為小寫 `x25519`（OpenSSL 回傳的名稱），比對 group 名稱時須不分大小寫。
+- 存活上限在新請求嘗試沿用連線時才檢查，不是背景定時重連；沒有定期 outgoing 請求的 NF（例如 NRF）不會重建。
+- QKDN（manager + 9 KME）與核心在同一台 VM，閒置約 0.22 顆 vCPU、290 MiB（峰值約 0.75 顆），會與 NF 競爭 CPU，報告須註明。
 - 預取深度固定為 2；若同一目標在補充完成前（毫秒級）需要第 3 條新連線，該握手會被拒絕並記錄 `No prefetched QKD key`。
 - QKDN 為模擬，不代表資訊理論安全。
