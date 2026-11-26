@@ -78,3 +78,9 @@ sudo python3 scripts/install-vma-latency-gate12.py --rollback
 舊核心與新核心共用對外埠，不能在新核心執行時呼叫舊 gate 的 prepare。
 
 VMware 客體的 sleep inhibitor 無法阻止實體主機休眠或斷電；正式矩陣前仍需確認主機穩定。
+
+## 1.2.1 grant expiry acceptance (2026-11-27)
+
+NF/bundle build 891d36c; installed gate source 16b7baf. Operator config SHA-256 `368b5fd41f70ae9af1b60e6f1c616a07666a7b67a5f3b4ef7a7a15c5453ffb65`; TTL3600/window300, min_remaining5/assumed25, max connection age60. Root manifest validates assigned config and bundle source hashes and reports provenance through status/prepare. HTTP failures, expiring discards, expiry source and KME error reasons are recorded without key material.
+
+Local qkd and pqc-qkd ten-UE diagnostics each passed300 sessions over300s, with104/95 successful handshakes and zero dec_keys failures, fallback or packet drops. Isolated30s grant/60s reconnect test passed180 sessions and211 expiry discards. Old pools and PKI were retained. Detailed evidence is outside Git at `/home/andy/Documents/qkd-expiry-validation-20261127/`. VM B four-profile trials are still required before a new formal plan. Earlier local timeout/teardown failures are retained and their cause is unconfirmed; the original collector remains deployed.
