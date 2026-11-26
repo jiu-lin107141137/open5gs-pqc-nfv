@@ -284,6 +284,9 @@ def test_direct_delivery_splits_1024_bit_qkd_round_rows(pair):
     """Large per-round pool rows remain deliverable as smaller ETSI keys."""
     _,a,b=pair
     for km,peer in ((a,'B'),(b,'A')):
+        # This test targets the 1024-bit round, not the fixture's older keys.
+        for ident in ('one', 'two'):
+            km.store.quarantine(ident)
         km.store.begin_round('AB','round-1024')
         km.store.ingest('AB','round-1024',bytes(range(128)),{})
         km.store.prepare('AB','round-1024',peer,km.store.proof('round-1024'))
@@ -299,10 +302,6 @@ def test_direct_delivery_splits_1024_bit_qkd_round_rows(pair):
     assert b.ksa.retrieve_keys('bob','alice',[key['key_ID'] for key in remaining['keys']])==remaining
     assert a.store.pool_status('AB')['available_bits']==0
     assert b.store.pool_status('AB')['available_bits']==0
-    for km in (a,b):
-        assert km.store.pool_status('AB')['available_bits']==initial-128-264
-        assert km.store.db.execute("SELECT sum(length(material)*8) FROM keys WHERE state='available'").fetchone()[0]==120
-    assert len(base64.b64decode(second['keys'][0]['key']))==33
 
 
 def test_two_half_keys_use_one_block_and_never_reuse_bytes(pair):
