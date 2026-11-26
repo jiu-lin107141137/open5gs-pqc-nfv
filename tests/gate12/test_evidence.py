@@ -92,3 +92,11 @@ def test_docker_secret_body_without_pem_begin_in_window():
     result=Reader(tmp/'audit',tmp/'lock').read('amf',A,B)
     assert result['lines'][:2]==['[redacted]','[redacted]']
     assert 'fingerprint=' in result['lines'][2] and result['redacted']==2
+
+def test_qkd_counts_http_errors_as_key_request_failures():
+    logs={'nrf':'QKDN key request returned HTTP 400\nQKDN key request returned HTTP 503\nQKDN key request failed: timeout\nQKDN key API returned an invalid key response\n[QKDN-PSK] QKDN key prefetch failed for peer\n'}
+    assert e.summarize_qkd(logs)['key_request_failures']==4
+
+def test_qkd_http_failures_keep_server_and_client_events():
+    logs={'nrf':'QKDN key request returned HTTP 400\n'*7,'amf':'QKDN key request returned HTTP 400\n'*3}
+    assert e.summarize_qkd(logs)['key_request_failures']==10

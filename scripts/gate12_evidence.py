@@ -80,7 +80,12 @@ def summarize_handshakes(logs):
 def summarize_qkd(logs,pool_before=None,pool_after=None):
     text='\n'.join(logs.values())
     needles={'keys_consumed':'[QKDN-PSK] SBI client connection key identity fingerprint=', 'prefetched':'[QKDN-PSK] SBI client prefetched key identity fingerprint=', 'key_request_failures':'QKDN key request failed','no_prefetched_key':'No prefetched QKD key','certificate_refused':'Certificate handshake refused for QKD SBI peer'}
-    return {**{k:text.count(v) for k,v in needles.items()},'fallback_handshakes':summarize_handshakes(logs)['psk_no'],'kme_pool_before':pool_before,'kme_pool_after':pool_after}
+    counts={k:text.count(v) for k,v in needles.items()}
+    # request_key emits one of these mutually exclusive failure outcomes.
+    # The later provider/prefetch summary is not another failed API request.
+    counts['key_request_failures']+=len(re.findall(r'QKDN key request returned HTTP [0-9]{3}\b',text))
+    counts['key_request_failures']+=text.count('QKDN key API returned an invalid key response')
+    return {**counts,'fallback_handshakes':summarize_handshakes(logs)['psk_no'],'kme_pool_before':pool_before,'kme_pool_after':pool_after}
 
 class LogReader:
     MAX_LINES=5000
