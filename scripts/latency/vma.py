@@ -24,13 +24,18 @@ PROFILE_RE = re.compile(r'^(classical|pqc|qkd|pqc-qkd)$')
 RUN_ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{5,80}$')
 UTC_RE = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$')
 INT_RE = re.compile(r'^\d{1,7}$')
+# gate >= 1.2 read-only log verb: one SBI NF, UPF, a QKDN container or the gate's own log
+LOG_SOURCE_RE = re.compile(r'^(nrf|amf|smf|ausf|udm|udr|pcf|nssf|bsf|upf|'
+                           r'qkdn-manager|qkdn-node-[a-i]|gate)$')
+LOG_MAX_WINDOW_S = 3600
 VERBS = {
     'status': [],
     'prepare': [PROFILE_RE, RUN_ID_RE],
     'post-check': [RUN_ID_RE, UTC_RE, UTC_RE, INT_RE],
     'abort': [RUN_ID_RE],
+    'logs': [LOG_SOURCE_RE, UTC_RE, UTC_RE],
 }
-TIMEOUTS = {'status': 30, 'prepare': 900, 'post-check': 300, 'abort': 120}
+TIMEOUTS = {'status': 30, 'prepare': 900, 'post-check': 300, 'abort': 120, 'logs': 60}
 EXIT_MEANING = {0: 'ok', 1: 'step failed', 2: 'bad argument / not allowed', 3: 'busy'}
 
 
@@ -164,6 +169,11 @@ def _tls_qkd_flags(profile: str, post: dict) -> list[str]:
 
 class GateError(Exception):
     """Gate call failed or its answer does not allow the experiment to go on."""
+
+
+def _parse_utc(s: str):
+    import datetime as _dt
+    return _dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
 
 
 def to_gate_utc(iso: str) -> str:
@@ -312,3 +322,14 @@ class VmaGate:
 
     def abort(self, run_id: str) -> dict:
         return self.call('abort', run_id)
+
+    def logs(self, source: str, since_utc: str, until_utc: str) -> dict:
+        """Read-only (gate >= 1.2): log lines of one container in [since, until)."""
+        since, until = to_gate_utc(since_utc), to_gate_utc(until_utc)
+        span = (_parse_utc(until) - _parse_utc(since)).total_seconds()
+        if not 0 < span <= LOG_MAX_WINDOW_S:
+            raise ValueError(f'logs window must be 0 < span <= {LOG_MAX_WINDOW_S} s, got {span}')
+        j = self.call('logs', source, since, until)
+        if j.get('source') != source or not isinstance(j.get('lines'), list):
+            raise GateError(f'logs: unexpected answer source={j.get("source")!r}')
+        return j

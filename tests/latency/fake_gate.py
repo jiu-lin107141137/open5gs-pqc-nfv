@@ -10,9 +10,11 @@ import re
 import sys
 
 P = {'profile': r'^(classical|pqc|qkd|pqc-qkd)$', 'run_id': r'^[a-z0-9][a-z0-9-]{5,80}$',
-     'utc': r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$', 'int': r'^\d{1,7}$'}
+     'utc': r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$', 'int': r'^\d{1,7}$',
+     'source': r'^(nrf|amf|smf|ausf|udm|udr|pcf|nssf|bsf|upf|qkdn-manager|qkdn-node-[a-i]|gate)$'}
 SPEC = {'status': [], 'prepare': ['profile', 'run_id'],
-        'post-check': ['run_id', 'utc', 'utc', 'int'], 'abort': ['run_id']}
+        'post-check': ['run_id', 'utc', 'utc', 'int'], 'abort': ['run_id'],
+        'logs': ['source', 'utc', 'utc']}
 mode = os.environ.get('FAKE_GATE_MODE', 'ok')
 ver = os.environ.get('FAKE_GATE_VERSION', '1')
 v12 = tuple(int(x) for x in (ver.split('.') + ['0', '0'])[:2]) >= (1, 2)
@@ -101,5 +103,11 @@ if verb == 'post-check':
              'capture_drops': int(os.environ['FAKE_GATE_DROPS'])}
             if 'FAKE_GATE_DROPS' in os.environ else {}),
          'warnings': ['capture drops'] if os.environ.get('FAKE_GATE_DROPS', '0') != '0' else []})
+if verb == 'logs':
+    if not v12:
+        out({'ok': False, 'error': 'not allowed'}, 2)
+    out({'ok': True, 'verb': 'logs', 'source': args[0], 'window': [args[1], args[2]],
+         'lines': ['2026-11-26T00:00:00.000Z [sbi] INFO: [SBI-TLS] Handshake completed: TLS=TLSv1.3'],
+         'line_count': 1, 'truncated': False, 'redacted': 0})
 if verb == 'abort':
     out({'ok': True, 'verb': 'abort', 'run_id': args[0]})

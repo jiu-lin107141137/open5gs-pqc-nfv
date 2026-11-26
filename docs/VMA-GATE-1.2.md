@@ -2,7 +2,7 @@
 
 本文件是 `docs/VMA-GATE-INTERFACE.md`（v1）的增補。v1 的金鑰、`restrict`／`command=` 授權、呼叫格式、
 參數驗證、exit code、檔案鎖與 4 個動作（`status`／`prepare`／`post-check`／`abort`）**全部不變**；
-1.2 只擴充 profile 值與回傳欄位。VM A 端由 VM A agent 實作與測試，VM B 不代為修改 VM A。
+1.2 擴充 profile 值與回傳欄位，並新增 1 個唯讀動作 `logs`（第 5 節）。VM A 端由 VM A agent 實作與測試，VM B 不代為修改 VM A。
 
 VM B 對應的檢查在 `scripts/latency/vma.py`（`tls_evidence_problems`、`prepare`、`post_check_flags`），
 測試用的假 gate 為 `tests/latency/fake_gate.py`（`FAKE_GATE_VERSION=1.2.0`），欄位以兩者為準。
@@ -31,6 +31,8 @@ VM B 對應的檢查在 `scripts/latency/vma.py`（`tls_evidence_problems`、`pr
 
 1. 每個 SBI NF 的 `OGS_TLS_PROFILE` = 要求的 profile；四組的 `OPEN5GS_SBI_CONN_MAX_AGE_S` 相同（gate 設定檔的單一值），
    `OPEN5GS_QKDN_FRESH_PER_REQUEST` 必須為 0（未設定或 0）。
+   **正式矩陣使用 60 秒**（使用者 2026-11-26 決定，四組相同）；VM B 的計畫檔固定 `conn_max_age_s: 60`，
+   `conn_policy.max_age_s` 不符時 VM B 視為 prepare 失敗。
 2. **啟動政策四組一致**：同一份 warmup 設定（例如 NRF 0 s、其他 NF 10 s），不論是否 QKD 組；回傳於 `startup_policy`。
 3. qkd／pqc-qkd：重建前確認 manager 與 9 個 KME 為 healthy，並記錄各 KME 可用金鑰量。
    classical／pqc 的 QKDN 是否保持運作，請 VM A 決定並固定一種做法，寫在 `qkdn.running`；
@@ -103,23 +105,46 @@ VM B 不因下列情況停止矩陣，而是寫入該場 `vma.json` 的 `flags`�
 `qkd_key_count_mismatch`（`keys_consumed` ≠ 該組 KEX 的握手數）、`qkd_evidence_missing`、`qkdn_files_missing`。
 有 `qkd_fallback` 的場次不與正常 QKD 場次合併。
 
-## 5. 訂閱資料
+## 5. `logs <source> <since_utc> <until_utc>`（唯讀，新增）
+
+讓 VM B 直接讀取 VM A 的容器日誌做診斷，取代人工轉貼。**不改變任何狀態**。
+- `source` = `^(nrf|amf|smf|ausf|udm|udr|pcf|nssf|bsf|upf|qkdn-manager|qkdn-node-[a-i]|gate)$`，
+  對應新部署的 `qkd-perf-<nf>`、`qkd-perf-qkdn-*` 容器，`gate` = gate 自己的日誌。
+  不接受路徑、容器 ID、萬用字元或其他名稱；MongoDB 不開放。
+- `since_utc`／`until_utc` 用 v1 的 UTC 正規式；`0 < until − since ≤ 3600 s`，否則 exit 2。
+- 實作只能是固定的 `docker logs --timestamps --since <since> --until <until> <固定容器名>`
+  （或讀 gate 自己的日誌檔），不得把參數交給 shell。
+- 上限 5000 行或 2 MiB（取先到者，保留最舊的部分並設 `truncated:true`）。
+- **遮蔽**：含 `PRIVATE KEY`、`CLIENT_RANDOM`／`*_TRAFFIC_SECRET`（SSLKEYLOG 格式）或完整 QKD 金鑰值的行，
+  以 `[redacted]` 取代並計入 `redacted`；只保留金鑰 fingerprint／key_ID。
+- 不取檔案鎖：`prepare`／`post-check` 執行中也可呼叫（busy 時仍回傳），但同時間只允許一個 `logs`。
+- 回傳：
+  ```json
+  {"ok":true,"verb":"logs","source":"amf","window":["...Z","...Z"],
+   "lines":["2026-11-26T08:54:03.123456Z <原始一行>", "..."],
+   "line_count":123,"truncated":false,"redacted":0}
+  ```
+- 每次呼叫記錄在 gate 日誌（呼叫時間、source、窗口、行數）。
+
+## 6. 訂閱資料
 
 `scripts/provision-test-subscribers.py` 目前寫死 DB 容器 `db`，並假設前 10 筆已存在。
 1.2 部署請以參數或環境變數指定 DB 容器（`qkd-perf-db`），並能從空 DB 建立 100 筆
 （001011234567891～001011234567990）。改這支腳本時請另開 commit，不要改動已凍結的分支。
 `prepare` 的 `subscribers.count` 照 v1 回報。
 
-## 6. 驗收
+## 7. 驗收
 
 1. VM A 本機自測：四組各一次 prepare → 10 UE（VM A 本機診斷）→ post-check，核對第 3、4 節所有欄位；
    刻意暫停一個 KME 的 qkd 場次，`post-check` 應出現 `key_request_failures` > 0 且 `fallback_handshakes` = 0。
+   `logs`：每個 source 各一次；錯誤 source（如 `db`、`../x`、`amf;id`）與超過 3600 s 的窗口回 exit 2；
+   放一行假的 `CLIENT_RANDOM …` 確認被遮蔽。
 2. VM B：`status` 回 1.2、非介面指令仍回 exit 2；跨 VM 單 UE 與 10 UE 接入已通過後，
    每組 1 場 10 UE、60 s 的全自動試跑，人工核對。
 3. 通過後才產生正式計畫：`--profiles classical,pqc,qkd,pqc-qkd --conn-max-age-s <值>`，
-   每個 (N, rep) 以 Williams 拉丁方輪替四組，共 11 × 3 × 4 = 132 場。
+   每個 (N, rep) 以 Williams 拉丁方輪替四組，共 11 × 3 × 4 = 132 場；`--conn-max-age-s 60`。
 
-## 7. 不在 1.2 範圍
+## 8. 不在 1.2 範圍
 
-- 不開放 shell、任意指令或轉送；不新增 verb。
+- 不開放 shell、任意指令或轉送；除 `logs` 外不新增 verb，`logs` 不能寫入或重啟任何東西。
 - 不在 gate 內切換連線存活上限：一份正式矩陣只用一個值，變更須改 VM A 設定並由 `status`／`prepare` 回報。

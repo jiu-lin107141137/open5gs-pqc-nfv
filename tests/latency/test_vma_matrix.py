@@ -275,6 +275,21 @@ class FourProfileTests(unittest.TestCase):
         r, flags = self._matrix('wrongkex')
         self.assertTrue(all('tls_kex_mismatch' in f for f in flags.values()), flags)
 
+    def test_logs_read_only_verb(self):
+        os.environ['FAKE_GATE_MODE'] = 'ok'
+        g = VmaGate('h', 'u', 'k', 'kh', self.tmp / 'calls.jsonl', ssh_cmd=FAKE)
+        j = g.logs('amf', '2026-11-26T08:54:00Z', '2026-11-26T09:00:00+00:00')
+        self.assertEqual((j['source'], j['line_count']), ('amf', 1))
+        for bad in (('db', '2026-11-26T08:54:00Z', '2026-11-26T09:00:00Z'),          # not a source
+                    ('amf', '2026-11-26T08:00:00Z', '2026-11-26T09:00:01Z'),         # > 3600 s
+                    ('amf', '2026-11-26T09:00:00Z', '2026-11-26T08:00:00Z'),         # reversed
+                    ('../etc/shadow', '2026-11-26T08:54:00Z', '2026-11-26T09:00:00Z')):
+            with self.assertRaises(ValueError):
+                g.logs(*bad)
+        os.environ['FAKE_GATE_VERSION'] = '1.1.1'                                  # old gate refuses
+        with self.assertRaises(GateError):
+            g.logs('amf', '2026-11-26T08:54:00Z', '2026-11-26T09:00:00Z')
+
     def test_flags_from_partial_evidence(self):
         from latency.vma import post_check_flags
         st = {'gate_version': '1.2.0'}
