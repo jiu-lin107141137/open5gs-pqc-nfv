@@ -2,6 +2,7 @@ import copy
 import fcntl
 import importlib.util
 import json
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -50,9 +51,61 @@ class BackendTests(unittest.TestCase):
             return json.dumps(items(self.cfg))
         self.g.docker=docker
         r=self.g.status()
-        self.assertEqual(r['gate_version'],'1.2.0');self.assertEqual(r['git_commit'],self.cfg['build_commit'])
+        self.assertEqual(r['gate_version'],'1.2.1');self.assertEqual(r['git_commit'],self.cfg['build_commit'])
         self.assertEqual(r['conn_max_age_s'],60);self.assertEqual(r['current_profile'],'pqc-qkd')
         self.assertTrue(all(v.startswith('qkd-perf-') for v in calls[0][1:]))
+
+    def test_nf_qkd_policy_reports_actual_environment_and_rejects_disagreement(self):
+        rows=items(self.cfg)
+        self.assertEqual(self.g.nf_qkd_policy(rows),{'min_remaining_s':5,'assumed_lifetime_s':25})
+        for row in rows:
+            row['Config']['Env']+=['OPEN5GS_QKDN_KEY_MIN_REMAINING_S=8','OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S=40']
+        self.assertEqual(self.g.nf_qkd_policy(rows),{'min_remaining_s':8,'assumed_lifetime_s':40})
+        rows[1]['Config']['Env'][-1]='OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S=25'
+        with self.assertRaises(g.Failure):self.g.nf_qkd_policy(rows)
+
+    def provenance_fixture(self):
+        bundle=self.root/'bundles';bundle.mkdir()
+        topology=self.root/'topology.json';topology.write_text(json.dumps({'km':{'key_ttl_seconds':3600,'delivery_window_seconds':300}}))
+        digest=hashlib.sha256(topology.read_bytes()).hexdigest()
+        meta=dict(build_commit='c'*40,config_file=str(topology),config_sha256=digest,km_policy={'key_ttl_seconds':3600,'delivery_window_seconds':300},bundle_dir=str(bundle),bundle_config_sha256={name:digest for name in g.QKDN.values()},source_sha256={})
+        rows=[]
+        for name in g.QKDN.values():
+            folder='manager-controller' if name==g.QKDN['qkdn-manager'] else 'node-'+name.split('-')[-2].upper()
+            path=bundle/folder;path.mkdir();(path/'deployment.json').write_bytes(topology.read_bytes())
+            rows.append({'Name':'/'+name,'Mounts':[{'Destination':'/bundle','Source':str(path),'Type':'bind','RW':False}]})
+        self.cfg['qkdn']=meta;self.g.config=g.Config(self.cfg)
+        self.g.docker=lambda *a,**kw:json.dumps(rows)
+        return meta,rows
+
+    def test_status_never_samples_kme_pool(self):
+        self.provenance_fixture()
+        with patch.object(self.g,'inspect',return_value=items(self.cfg)), patch.object(self.g,'qkdn_health',return_value=True), patch.object(self.g,'kme_pool',side_effect=AssertionError('status must not query KME pool')):
+            result=self.g.status()
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['qkdn']['km_policy']['delivery_window_seconds'],300)
+        self.assertNotIn('kme_pool',result['qkdn'])
+        self.assertEqual(result['warnings'],[])
+
+    def test_provenance_checks_actual_mounts_and_assigned_policy(self):
+        meta,rows=self.provenance_fixture()
+        self.assertEqual(self.g.qkdn_provenance()['km_policy']['delivery_window_seconds'],300)
+        rows[1]['Mounts'][0]['Source']='/old/bundle'
+        with self.assertRaises(g.Failure):self.g.qkdn_provenance()
+        rows[1]['Mounts'][0]['Source']=str(self.root/'bundles/node-A')
+        path=self.root/'bundles/node-A/deployment.json'
+        path.write_text(json.dumps({'km':{'key_ttl_seconds':3600,'delivery_window_seconds':30}}))
+        with self.assertRaises(g.Failure):self.g.qkdn_provenance()
+        # Matching a changed hash still cannot conceal a different effective policy.
+        self.g.config.data['qkdn']['bundle_config_sha256'][g.QKDN['qkdn-node-a']]=hashlib.sha256(path.read_bytes()).hexdigest()
+        with self.assertRaises(g.Failure):self.g.qkdn_provenance()
+
+    def test_provenance_rejects_modified_implementation(self):
+        meta,rows=self.provenance_fixture()
+        source=self.root/'bundles/node-A/service.py';source.write_text('version1')
+        self.g.config.data['qkdn']['source_sha256']={'bundles/node-A/service.py':hashlib.sha256(source.read_bytes()).hexdigest()}
+        self.g.qkdn_provenance();source.write_text('version2')
+        with self.assertRaises(g.Failure):self.g.qkdn_provenance()
 
     def test_runtime_rejects_wrong_image_and_environment(self):
         self.g.validate_runtime(items(self.cfg),'pqc-qkd')

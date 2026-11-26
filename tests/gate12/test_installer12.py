@@ -10,6 +10,9 @@ class InstallerTests(unittest.TestCase):
    self.assertEqual(d['networks']['open5gs']['name'],'qkd-perf-sbi');self.assertEqual(d['volumes']['db_data']['name'],'qkd-perf-db_data')
    for n in m.SBI:
     x=d['services'][n];self.assertEqual(x['container_name'],'qkd-perf-'+n);self.assertEqual(x['image'],self.images[n]);self.assertEqual(x['pull_policy'],'never');self.assertEqual(set(x['networks']),{'open5gs','qkdn'});self.assertEqual(x['environment']['OGS_TLS_PROFILE'],profile);self.assertEqual(x['environment']['OPEN5GS_SBI_CONN_MAX_AGE_S'],'60');self.assertEqual(x['environment']['OPEN5GS_STARTUP_WARMUP_SECONDS'],'0' if n=='nrf' else '10');self.assertEqual(x['environment']['OPEN5GS_QKDN_FRESH_PER_REQUEST'],'0')
+   for n in m.SBI:
+    self.assertEqual(d['services'][n]['environment']['OPEN5GS_QKDN_KEY_MIN_REMAINING_S'],'5')
+    self.assertEqual(d['services'][n]['environment']['OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S'],'25')
    self.assertEqual(d['services']['amf']['networks']['open5gs']['gw_priority'],100)
    self.assertNotIn('build',str(d['services']))
  def test_sbi_cert_profile_only_changes_identity(self):

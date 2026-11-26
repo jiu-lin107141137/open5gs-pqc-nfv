@@ -7,6 +7,8 @@ import datetime as dt
 import fcntl
 import importlib.util
 import json
+import hashlib
+import math
 import os
 from pathlib import Path
 import re
@@ -24,7 +26,7 @@ def _load(name,file):
 
 L=_load('gate12_legacy','vma_latency_gate.py')
 E=_load('gate12_evidence','gate12_evidence.py')
-VERSION='1.2.0'
+VERSION='1.2.1'
 BUILD_COMMIT='b1dae1b8a871d741ba436f8cfcd545aaec898166'
 NAMES=L.NAMES
 SBI=L.SBI
@@ -36,6 +38,20 @@ Busy=E.Busy
 parse_command=E.parse_command
 parse_utc=E.parse_utc
 TIMEOUTS={'status':25,'prepare':240,'post-check':180,'abort':90,'logs':20}
+
+def validate_qkdn_manifest(meta):
+    try:
+        if not re.fullmatch(r'[0-9a-f]{40}',meta['build_commit']):raise ValueError()
+        if not re.fullmatch(r'[0-9a-f]{64}',meta['config_sha256']):raise ValueError()
+        if not Path(meta['config_file']).is_absolute() or not Path(meta['bundle_dir']).is_absolute():raise ValueError()
+        policy=meta['km_policy']
+        if set(policy)!={'key_ttl_seconds','delivery_window_seconds'} or any(type(v) is not int or v<=0 for v in policy.values()):raise ValueError()
+        if policy['delivery_window_seconds']>=policy['key_ttl_seconds']:raise ValueError()
+        hashes=meta['bundle_config_sha256']
+        if set(hashes)!=set(QKDN.values()) or any(not re.fullmatch(r'[0-9a-f]{64}',v) for v in hashes.values()):raise ValueError()
+        for relative,digest in meta.get('source_sha256',{}).items():
+            if Path(relative).is_absolute() or '..' in Path(relative).parts or not re.fullmatch(r'[0-9a-f]{64}',digest):raise ValueError()
+    except (KeyError,TypeError,ValueError) as exc:raise ValueError('Invalid QKDN provenance manifest') from exc
 
 class Config:
     """Frozen policy. Accept a JSON path or dict for administrator/unit use."""
@@ -49,6 +65,7 @@ class Config:
             if d['startup_policy']!={'nrf_warmup_s':0,'nf_warmup_s':10} or d['qkdn_running'] is not True:raise ValueError('startup/QKDN policy')
             if set(d['images'])!=set(NAMES) or any(not re.fullmatch('sha256:[a-f0-9]{64}',v) for v in d['images'].values()):raise ValueError('image pins')
             if set(d['profiles'])!=set(E.PROFILES) or any(not Path(v).is_absolute() for v in d['profiles'].values()):raise ValueError('profile paths')
+            if 'qkdn' in d:validate_qkdn_manifest(d['qkdn'])
             clients=d['kme_clients']
             if set(clients)!=set('abcdefghi'):raise ValueError('KME clients')
             if {x['container'] for x in clients.values()}!={CORE[n] for n in SBI}:raise ValueError('KME containers')
@@ -95,8 +112,55 @@ class Gate(L.Gate):
     @staticmethod
     def env(item):return dict(v.split('=',1) for v in item['Config'].get('Env',[]) if '=' in v)
 
+    def nf_qkd_policy(self,items):
+        policies=[]
+        for item in items:
+            if item['Name'].lstrip('/') not in {CORE[n] for n in SBI}:continue
+            env=self.env(item);policy={}
+            for name,var,default in [('min_remaining_s','OPEN5GS_QKDN_KEY_MIN_REMAINING_S',5),('assumed_lifetime_s','OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S',25)]:
+                try:value=float(env.get(var,default))
+                except (ValueError,TypeError) as exc:raise Failure('Invalid NF QKD expiry policy') from exc
+                if not math.isfinite(value) or value<=0:raise Failure('Invalid NF QKD expiry policy')
+                policy[name]=value
+            policies.append(policy)
+        if len(policies)!=9 or any(p!=policies[0] for p in policies):raise Failure('NF QKD expiry policies differ or are unavailable')
+        return policies[0]
+
+    def qkdn_provenance(self):
+        meta=self.config.get('qkdn')
+        if meta is None:return {}
+        try:
+            def checked(path,digest):
+                if hashlib.sha256(Path(path).read_bytes()).hexdigest()!=digest:raise ValueError('hash mismatch')
+            checked(meta['config_file'],meta['config_sha256'])
+            config=json.loads(Path(meta['config_file']).read_text())
+            if any(config['km'].get(k)!=v for k,v in meta['km_policy'].items()):raise ValueError('topology policy mismatch')
+            root=Path(meta['bundle_dir'])
+            rows=json.loads(self.docker('inspect',*QKDN.values()))
+            if len(rows)!=10 or {r['Name'].lstrip('/') for r in rows}!=set(QKDN.values()):raise ValueError('QKDN identity mismatch')
+            for row in rows:
+                name=row['Name'].lstrip('/')
+                folder='manager-controller' if name==QKDN['qkdn-manager'] else 'node-'+name.split('-')[-2].upper()
+                if any(m['Destination'].startswith('/bundle/') and m['Destination']!='/bundle/pki' for m in row['Mounts']):raise ValueError('QKDN bundle overlay mismatch')
+                mounts=[m for m in row['Mounts'] if m['Destination']=='/bundle']
+                if len(mounts)!=1 or mounts[0]['Type']!='bind' or mounts[0]['RW'] or Path(mounts[0]['Source'])!=root/folder:raise ValueError('QKDN bundle mount mismatch')
+                path=root/folder/'deployment.json';checked(path,meta['bundle_config_sha256'][name])
+                assigned=json.loads(path.read_text())
+                if any(assigned['km'].get(k)!=v for k,v in meta['km_policy'].items()):raise ValueError('assigned policy mismatch')
+            for relative,digest in meta.get('source_sha256',{}).items():checked(root.parent/relative,digest)
+            return {k:meta[k] for k in ('build_commit','config_sha256','km_policy')}
+        except (OSError,KeyError,ValueError,TypeError) as exc:raise Failure('QKDN provenance differs from pinned deployment') from exc
+
+    def kme_audit_logs(self,directory,since,until):
+        directory=Path(directory);directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        logs={}
+        for name,container in QKDN.items():
+            text=self.docker('logs','--timestamps','--since',since,'--until',until,container)
+            logs[name]=text;(directory/(name+'.log')).write_text(text)
+        return logs
+
     def status(self):
-        items=[];profile=None;age=None;warnings=[];up=False
+        items=[];profile=None;age=None;warnings=[];up=False;nf_policy=None;provenance={}
         try:
             items=self.inspect();up=all(x['State']['Running'] for x in items)
             envs=[self.env(x) for x in items if x['Name'].lstrip('/') in {CORE[n] for n in SBI}]
@@ -109,7 +173,10 @@ class Gate(L.Gate):
         except L.ActionDeadline:raise
         except (Failure,KeyError,TypeError,ValueError):warnings.append('Core inspection unavailable')
         health=self.qkdn_health()
-        return dict(ok=True,verb='status',gate_version=VERSION,vma_utc=L.stamp(),deployment='qkd-perf',git_commit=self.config['build_commit'],gate_source_commit=self.config.get('gate_source_commit'),images={x['Name'].lstrip('/').removeprefix('qkd-perf-'):x.get('Image') for x in items},current_profile=profile,conn_max_age_s=age,configured_conn_max_age_s=60,core_up=up,maintenance=(self.state/'maintenance').exists(),busy=self.is_busy(),qkdn={'running':health,'healthy':health},warnings=warnings)
+        try:nf_policy=self.nf_qkd_policy(items)
+        except Failure as exc:warnings.append(str(exc))
+        provenance=self.qkdn_provenance()
+        return dict(ok=True,verb='status',gate_version=VERSION,vma_utc=L.stamp(),deployment='qkd-perf',git_commit=self.config['build_commit'],gate_source_commit=self.config.get('gate_source_commit'),images={x['Name'].lstrip('/').removeprefix('qkd-perf-'):x.get('Image') for x in items},current_profile=profile,conn_max_age_s=age,configured_conn_max_age_s=60,core_up=up,maintenance=(self.state/'maintenance').exists(),busy=self.is_busy(),qkdn={'running':health,'healthy':health,**provenance},nf_qkd_policy=nf_policy,warnings=warnings)
 
     def logs(self,directory,since=None,until=None):
         directory=Path(directory);directory.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -138,6 +205,7 @@ class Gate(L.Gate):
 
     def validate_runtime(self,items,profile):
         try:
+            if self.config.get('qkdn') and self.nf_qkd_policy(items)!={'min_remaining_s':5,'assumed_lifetime_s':25}:raise ValueError('NF expiry policy differs from formal defaults')
             indexed={x['Name'].lstrip('/'):x for x in items}
             if set(indexed)!=set(CORE.values()) or len(items)!=11:raise ValueError()
             for n,c in CORE.items():
@@ -288,6 +356,7 @@ class Gate(L.Gate):
         self.refuse_old_running()
         if self.active_monitors():raise Failure('Existing monitor must finish before prepare')
         if not self.qkdn_health():raise Failure('All ten QKDN containers must be healthy')
+        self.qkdn_provenance()
         out=self.evidence/run_id;out.mkdir(mode=0o700,parents=True,exist_ok=False)
         self.save(s);self.archive_state(s)
         before=self.logs(out/'before',until=L.stamp());baseline=self.check_zero(before,allow_fresh=True)
@@ -317,7 +386,7 @@ class Gate(L.Gate):
         final_items=self.inspect();self.validate_runtime(final_items,profile)
         if self.identity(final_items)!=self.identity(items):raise Failure('Core changed during monitor startup')
         s.update(phase='ready',ready_utc=L.stamp(),container_identity=self.identity(items),container_ids={x['Name']:x['Id'] for x in items})
-        result=L.response_for(['prepare',profile,run_id],dict(ok=True,profile=profile,profile_verified=True,core_rebuilt=True,ready_utc=s['ready_utc'],baseline=baseline,tls_evidence=tls,subscribers=subs,monitoring=s['monitoring'],conn_policy={'max_age_s':60,'fresh_per_request':False},startup_policy=self.config['startup_policy'],qkdn={'running':True,'healthy':True,'kme_pool':pool,'kme_pool_unit':'sum of eight peer stored_key_count values per local node; 256-bit keys'},evidence_dir=str(out),warnings=['Keep VMware and physical host awake; guest inhibitor cannot prevent host suspension.']))
+        result=L.response_for(['prepare',profile,run_id],dict(ok=True,profile=profile,profile_verified=True,core_rebuilt=True,ready_utc=s['ready_utc'],baseline=baseline,tls_evidence=tls,subscribers=subs,monitoring=s['monitoring'],conn_policy={'max_age_s':60,'fresh_per_request':False},startup_policy=self.config['startup_policy'],nf_qkd_policy=self.nf_qkd_policy(final_items),qkdn={**self.qkdn_provenance(),'running':True,'healthy':True,'kme_pool':pool,'kme_pool_unit':'sum of eight peer stored_key_count values per local node; 256-bit keys'},evidence_dir=str(out),warnings=['Keep VMware and physical host awake; guest inhibitor cannot prevent host suspension.']))
         self.save(s);self.archive_state(s);L.atomic_json(out/'prepare-response.json',result)
         return result
 
@@ -373,6 +442,7 @@ class Gate(L.Gate):
         if parse_utc(end)>L.now()+dt.timedelta(seconds=1):raise Invalid('Window end is in the future')
         if parse_utc(end)>L.parse_utc(s['monitoring']['until_utc']):raise Invalid('Window exceeds monitoring envelope')
         self.ensure_original_core(s)
+        self.qkdn_provenance()
         out=self.evidence/run_id
         logs=self.logs(out/'window',t0,end);latest=self.logs(out/'after',until=L.stamp())
         self.stop_monitor(s)
@@ -389,8 +459,8 @@ class Gate(L.Gate):
         except E.Failure:tls=None;warnings.append('TLS handshake counters unavailable: malformed evidence.')
         qkd=None
         if s['profile'] in ('qkd','pqc-qkd'):
-            try:qkd=E.summarize_qkd(nf_logs,s.get('kme_pool_before'),pool_after)
-            except E.Failure:qkd=None;warnings.append('QKD counters unavailable: malformed handshake evidence.')
+            try:qkd=E.summarize_qkd(nf_logs,s.get('kme_pool_before'),pool_after,kme_logs=self.kme_audit_logs(out/'kme-window',t0,end),since=t0,until=end)
+            except E.Failure:qkd=None;warnings.append('QKD counters unavailable: malformed handshake or KME audit evidence.')
         sessions=L.session_summary(logs['smf'],int(expected));c=self.check_zero(latest)
         errors=[{'nf':n,'line':L.clean(line)} for n in NAMES for line in logs[n].splitlines() if re.search(r'\b(ERROR|FATAL)\b',L.clean(line))]
         L.atomic_json(out/'session-pairs.json',sessions)

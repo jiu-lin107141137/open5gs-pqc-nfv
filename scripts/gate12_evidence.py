@@ -77,7 +77,7 @@ def summarize_handshakes(logs):
         out['by_nf'][nf]=count
     return out
 
-def summarize_qkd(logs,pool_before=None,pool_after=None):
+def summarize_qkd(logs,pool_before=None,pool_after=None,kme_logs=None,since=None,until=None):
     text='\n'.join(logs.values())
     needles={'keys_consumed':'[QKDN-PSK] SBI client connection key identity fingerprint=', 'prefetched':'[QKDN-PSK] SBI client prefetched key identity fingerprint=', 'key_request_failures':'QKDN key request failed','no_prefetched_key':'No prefetched QKD key','certificate_refused':'Certificate handshake refused for QKD SBI peer'}
     counts={k:text.count(v) for k,v in needles.items()}
@@ -85,6 +85,26 @@ def summarize_qkd(logs,pool_before=None,pool_after=None):
     # The later provider/prefetch summary is not another failed API request.
     counts['key_request_failures']+=len(re.findall(r'QKDN key request returned HTTP [0-9]{3}\b',text))
     counts['key_request_failures']+=text.count('QKDN key API returned an invalid key response')
+    counts['keys_discarded']=text.count('[QKDN-PSK] SBI client discarded expiring prefetched key')
+    counts['expiry_source']={source:len(re.findall(r'\[QKDN-PSK\] SBI client prefetched key identity fingerprint=[^\n]*\bexpiry='+source+r'\b',text)) for source in ('kme','assumed')}
+    failures={}
+    for log in (kme_logs or {}).values():
+        for line in log.splitlines():
+            try:
+                timestamp,body=line.split(' ',1)
+                timestamp=re.sub(r'(\.\d{6})\d+Z$',r'\1Z',timestamp)
+                at=parse_utc(timestamp)
+                if since and at<parse_utc(since) or until and at>=parse_utc(until):continue
+                event=json.loads(body)
+                if event.get('event')!='etsi014':continue
+                if type(event.get('status')) is not int:raise ValueError()
+                if event['status']==200:continue
+                operation,reason=event['operation'],event['reason']
+                if not isinstance(operation,str) or not isinstance(reason,str) or not re.fullmatch(r'[a-z0-9_]+',operation) or not re.fullmatch(r'[a-z0-9_]+',reason):raise ValueError()
+                key=operation+'/'+reason;failures[key]=failures.get(key,0)+1
+            except (ValueError,KeyError,TypeError):
+                if '"etsi014"' in line:raise Failure('Malformed KME audit evidence')
+    counts['kme_failures_by_reason']=failures
     return {**counts,'fallback_handshakes':summarize_handshakes(logs)['psk_no'],'kme_pool_before':pool_before,'kme_pool_after':pool_after}
 
 class LogReader:

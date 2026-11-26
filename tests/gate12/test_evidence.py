@@ -100,3 +100,11 @@ def test_qkd_counts_http_errors_as_key_request_failures():
 def test_qkd_http_failures_keep_server_and_client_events():
     logs={'nrf':'QKDN key request returned HTTP 400\n'*7,'amf':'QKDN key request returned HTTP 400\n'*3}
     assert e.summarize_qkd(logs)['key_request_failures']==10
+
+def test_expiry_and_kme_audit_window_counts():
+    logs={'nrf':'[QKDN-PSK] SBI client prefetched key identity fingerprint=abc expiry=kme\n[QKDN-PSK] SBI client prefetched key identity fingerprint=def expiry=assumed\n[QKDN-PSK] SBI client discarded expiring prefetched key fingerprint=abc'}
+    audit={'a':'2026-11-26T00:00:10.123456789Z {"event":"etsi014","operation":"dec_keys","status":400,"reason":"expired"}\n2026-11-25T23:59:59Z {"event":"etsi014","operation":"dec_keys","status":400,"reason":"expired"}\n2026-11-26T00:00:20Z {"event":"etsi014","operation":"enc_keys","status":200,"reason":"ok"}\n2026-11-26T00:00:30Z {"event":"health","status":400}'}
+    r=e.summarize_qkd(logs,kme_logs=audit,since=A,until=B)
+    assert r['keys_discarded']==1
+    assert r['expiry_source']=={'kme':1,'assumed':1}
+    assert r['kme_failures_by_reason']=={'dec_keys/expired':1}
