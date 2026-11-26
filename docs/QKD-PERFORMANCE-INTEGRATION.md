@@ -43,8 +43,48 @@
 - 每個目標 NF（client）在背景預取 2 把金鑰（`enc_keys`）。只有 libcurl 真正建立新 TLS 連線時才取用一把，取用後立刻背景補一把。
 - 沿用既有連線的請求不碰 KME、不等金鑰。只有某目標當下沒有預取金鑰時（第一次連線、或剛用完）請求才等待補充完成。
 - Server 端不變：握手時以 key_ID 向自己的 KME `dec_keys`（背景執行緒）。
-- KME 金鑰有效期 `key_ttl_seconds` 3600 s，預取金鑰在此期間內可用。
 - 金鑰在握手完成後清除；不使用 TLS session resumption（每條新連線都用新的 QKD 金鑰）。
+
+### 3.1 金鑰有效期（2026-11-26 正式矩陣 HTTP 400 事件後的修正）
+
+事件：KME 的 `enc_keys` 依建立時間挑最舊的可用材料，原本只要求剩餘約 31 秒（`delivery_window` = min(30, TTL/3)），
+grant 繼承材料的 expires 減 1 秒，所以新發的 grant 常只剩約 30 秒。NF 預取 slot 沒有記錄期限、且以 LIFO 取用，
+60 秒重連時會把已過期的 key_ID 放進 ClientHello，收端 `dec_keys` 回 HTTP 400，握手失敗（第 4、8、15 場）。
+
+修正（三處都要，單獨調任何一項都不足以保證）：
+
+| 位置 | 修正 |
+|---|---|
+| KME `enc_keys`／`dec_keys` | 每把金鑰回傳 `key_ID_extension.expires`（grant 的 UNIX 到期時間，兩端相同）。HTTP 回應的錯誤內容不變。 |
+| KM 政策 | 新增選用的 `km.delivery_window_seconds`（未設定時維持 min(30, TTL/3)）。`open5gs_all_nf.json` 設為 **300**：發出的 grant 至少還有 5 分鐘，遠大於 60 秒的連線存活上限。`/status` 的 `stored_key_count` 用同一門檻計算。 |
+| NF 預取 slot（`lib/sbi/qkd-slot.h`） | 每把金鑰記錄 grant 到期時間；依到期時間由早到晚排序（同時到期者先進先出），取用一律取最早到期且仍可用者。剩餘不足 `OPEN5GS_QKDN_KEY_MIN_REMAINING_S`（預設 5 s）的金鑰在請求入口、補鑰完成與 TLS callback 三處被清除（記錄 `discarded expiring prefetched key`），並非同步補鑰；沒有可用金鑰時請求等待補鑰，TLS callback 不阻塞。 |
+
+- KME 未回報期限（舊版 KME 或 AMF 舊 pilot provider）時，NF 假設 `OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S`（預設 25 s，低於 KME 最短約 30 s），
+  只記一次警告，仍不會使用過期金鑰。超過 1 天的期限值視為不可信，同樣改用假設值。
+- fail-closed 不變：沒有可用金鑰就拒絕該握手，不回退憑證；過期檢查不停用；delivered 的金鑰不重用。
+- NF 日誌（新增欄位附在 fingerprint 之後，既有計數字串不變）：
+  ```
+  [QKDN-PSK] Prefetched key policy: min_remaining_s=5.0 assumed_lifetime_s=25.0 order=earliest-expiry-first
+  [QKDN-PSK] SBI client prefetched key identity fingerprint=<24 hex> remaining_s=<s> expiry=kme|assumed
+  [QKDN-PSK] SBI client connection key identity fingerprint=<24 hex> remaining_s=<s>
+  [QKDN-PSK] SBI client discarded expiring prefetched key fingerprint=<24 hex> remaining_s=<s> peer=<fqdn>
+  ```
+
+### 3.2 KME／manager 的安全日誌（docker logs 可讀）
+
+KME 每個 ETSI 014 請求輸出一行 JSON 到 stdout（不含金鑰、material、base64、HTTP 內容或例外文字）：
+```json
+{"utc":"...Z","component":"kme","event":"etsi014","node":"A","caller":"SAE-BSF","peer":"SAE-NRF",
+ "operation":"dec_keys","status":400,"latency_ms":3.1,
+ "keys":[{"key_ID":"<uuid>","fingerprint":"<24 hex>"}],
+ "code":"key_unavailable_or_unauthorized","reason":"expired"}
+```
+- `reason`：成功為 `ok`；`dec_keys` 失敗為 `missing`／`expired`／`delivered`／`unauthorized`／`not_ready`；其他錯誤為 KME 的固定錯誤碼、
+  `invalid_request` 或 `service_unavailable`。
+- `fingerprint` = SHA-256(`<master SAE>|<key_ID>`) 前 12 bytes，與 NF 日誌的 fingerprint 相同，可直接逐筆對上；
+  key_ID 本身在 TLS ClientHello 以明文傳送，不是秘密。成功的 `enc_keys`／`dec_keys` 另附 `expires`（UTC）。
+- manager 與每個 KME 啟動時輸出 `{"event":"start",...}`，之後每 `QKDN_HEALTH_LOG_INTERVAL_S`（預設 60 s，0 為關閉）輸出
+  `{"event":"health","uptime_s":...,"proxy_alive":...}`；KME 另附各 ETSI 操作的請求／成功次數。
 
 ## 4. 只接受 PSK（兩種模式都適用）
 
@@ -79,6 +119,15 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
      TLS 直接中止（例如 `SSL routines::bad extension`），不會進入憑證驗證，因此**不會**出現 `Certificate handshake refused`。
    - 7b 憑證回退：讓 QKD client 連到只有憑證、沒有 PSK 的 TLS server，client 應拒絕並記錄 `Certificate handshake refused`。
 8. 跨 VM：QKDN overlay 為 WSL 移除了 AMF 38412/sctp 對外埠；VM A 需以自己的 overlay 恢復（VM B 的 gNB 從 192.168.83.130 連入）。
+9. 金鑰有效期（第 3.1 節；新映像與新 QKDN bundle）：
+   - 單元：`gcc -Wall -Wextra -Werror tests/qkd-slot-test.c -lm -o /tmp/qs && /tmp/qs`（假時鐘：剩 30 s 的 grant＋60 s 後重連、
+     最早到期優先、閒置 key 過期後跳過、邊界值）；QKDN `pytest tests/test_grant_expiry_audit.py`（兩端相同 expires、
+     delivery window 政策、失敗原因、audit 不含金鑰）。
+   - 整合（假時鐘或短期限設定）：讓 KME 發出只剩約 30 s 的 grant（例如暫時把 `delivery_window_seconds` 設 30），NF 以 60 s 重連：
+     應出現 `discarded expiring prefetched key`、重連前補鑰，且 0 次 HTTP 400、0 次握手失敗。
+   - 已運作一段時間的舊 pool：QKDN 先運作 ≥ 1 小時（材料接近 TTL）再測，不只測剛啟動的池。
+   - qkd 與 pqc-qkd 各跑 ≥ 300 s 的 10 UE 診斷：KME audit 的 `dec_keys` 失敗為 0；NF 的 connection key 數 = PSK 握手數（窗口邊界除外）。
+   - `docker logs qkd-perf-qkdn-*` 可讀到 start／health 與 etsi014 行，且不含 `"key":`、base64 金鑰或 `PRIVATE KEY`。
 
 ## 7. 已知限制
 
@@ -88,5 +137,6 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
 - classical 的日誌 Group 為小寫 `x25519`（OpenSSL 回傳的名稱），比對 group 名稱時須不分大小寫。
 - 存活上限在新請求嘗試沿用連線時才檢查，不是背景定時重連；沒有定期 outgoing 請求的 NF（例如 NRF）不會重建。
 - QKDN（manager + 9 KME）與核心在同一台 VM，閒置約 0.22 顆 vCPU、290 MiB（峰值約 0.75 顆），會與 NF 競爭 CPU，報告須註明。
+- `delivery_window_seconds`=300 會讓剩餘不到 300 s 的材料不再發給 NF（約 TTL 的 8%），只影響金鑰使用率，不影響安全性。
 - 預取深度固定為 2；若同一目標在補充完成前（毫秒級）需要第 3 條新連線，該握手會被拒絕並記錄 `No prefetched QKD key`。
 - QKDN 為模擬，不代表資訊理論安全。

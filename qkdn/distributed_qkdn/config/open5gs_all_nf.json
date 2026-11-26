@@ -59,7 +59,7 @@
     {"id":"GI","tx":"G","rx":"I","bb84":{"raw_bits":4096,"output_bits":256,"raw_rate_bps":100000,"delay_seconds":0,"loss_probability":0,"noise_model":"bit_flip","noise_probability":0}},
     {"id":"HI","tx":"H","rx":"I","bb84":{"raw_bits":4096,"output_bits":256,"raw_rate_bps":100000,"delay_seconds":0,"loss_probability":0,"noise_model":"bit_flip","noise_probability":0}}
   ],
-  "km": {"capacity_bits":160000000,"key_ttl_seconds":3600,"reservation_ttl_seconds":60},
+  "km": {"capacity_bits":160000000,"key_ttl_seconds":3600,"reservation_ttl_seconds":60,"delivery_window_seconds":300},
   "saes": [
     {"id":"SAE-NRF","node":"A","peers":["SAE-AMF","SAE-SMF","SAE-AUSF","SAE-UDM","SAE-UDR","SAE-PCF","SAE-NSSF","SAE-BSF"]},
     {"id":"SAE-AMF","node":"B","peers":["SAE-NRF","SAE-SMF","SAE-AUSF","SAE-UDM","SAE-UDR","SAE-PCF","SAE-NSSF","SAE-BSF"]},

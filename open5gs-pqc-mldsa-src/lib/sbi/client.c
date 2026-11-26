@@ -128,6 +128,14 @@ static ogs_poll_t *qkd_notify_poll;
 static bool qkd_reuse_mode = true;
 /* Per-SSL copy of the key taken from the peer slot (reuse mode). */
 static int qkd_ssl_ex_index = -1;
+/* A prefetched key is offered only while its grant has at least this many
+ * seconds left (OPEN5GS_QKDN_KEY_MIN_REMAINING_S); the margin covers the
+ * handshake and the peer's dec_keys lookup. */
+static double qkd_min_remaining_s = 5.0;
+/* Lifetime assumed when the KME reports no grant expiry
+ * (OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S); below the KME's ~30 s minimum. */
+static double qkd_assumed_lifetime_s = 25.0;
+static bool qkd_expiry_missing_logged = false;
 /* SSL_CTX -> connection_t of the request that owns it (fresh mode). */
 static int qkd_ctx_conn_index = -1;
 
@@ -155,21 +163,56 @@ static void qkd_ssl_psk_free(void *parent, void *ptr, CRYPTO_EX_DATA *ad,
     }
 }
 
-static void qkd_log_fingerprint(const char *what, const char *identity)
+/* SHA-256(identity)[:12 bytes] as hex; the KME audit log uses the same
+ * value (identity = "<local SAE>|<key_ID>"). Returns false on failure. */
+static bool qkd_fingerprint(const char *identity, char fingerprint[25])
 {
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int digest_len = 0;
-    char fingerprint[25];
+    bool ok = false;
     size_t i;
 
     if (EVP_Digest(identity, strlen(identity), digest, &digest_len,
                 EVP_sha256(), NULL) == 1 && digest_len >= 12) {
         for (i = 0; i < 12; i++)
-            snprintf(fingerprint + i * 2,
-                    sizeof(fingerprint) - i * 2, "%02x", digest[i]);
-        ogs_info("[QKDN-PSK] %s fingerprint=%s", what, fingerprint);
+            snprintf(fingerprint + i * 2, 25 - i * 2, "%02x", digest[i]);
+        ok = true;
     }
     OPENSSL_cleanse(digest, sizeof(digest));
+    return ok;
+}
+
+static void qkd_log_fingerprint(const char *what, const char *identity)
+{
+    char fingerprint[25];
+
+    if (qkd_fingerprint(identity, fingerprint))
+        ogs_info("[QKDN-PSK] %s fingerprint=%s", what, fingerprint);
+}
+
+static double qkd_now(void)
+{
+    return (double)ogs_time_now() / (double)OGS_USEC_PER_SEC;
+}
+
+/* Slot purge callback; called with qkd_client_mutex held. */
+static void qkd_log_discard(const ogs_sbi_qkd_slot_entry_t *entry,
+        double remaining, void *arg)
+{
+    ogs_sbi_client_t *client = arg;
+    char fingerprint[25];
+
+    if (qkd_fingerprint(entry->identity, fingerprint))
+        ogs_warn("[QKDN-PSK] SBI client discarded expiring prefetched key "
+                "fingerprint=%s remaining_s=%.3f peer=%s", fingerprint,
+                remaining, client && client->fqdn ? client->fqdn : "unknown");
+}
+
+/* Must be called with qkd_client_mutex held. */
+static int qkd_client_purge_locked(ogs_sbi_client_t *client)
+{
+    return ogs_sbi_qkd_slots_purge(&client->qkd.slots, qkd_now(),
+            qkd_min_remaining_s, qkd_log_discard, client);
 }
 
 static SSL_SESSION *qkd_psk_session(SSL *ssl, const unsigned char *key)
@@ -205,7 +248,8 @@ static int qkd_reject_certificate_cb(int preverify_ok, X509_STORE_CTX *store)
 /* Must be called with qkd_client_mutex held. */
 static void qkd_client_refill_locked(ogs_sbi_client_t *client)
 {
-    while (client->qkd.ready + client->qkd.fetching < OGS_SBI_QKD_SLOT_DEPTH) {
+    while (client->qkd.slots.ready + client->qkd.fetching <
+            OGS_SBI_QKD_SLOT_DEPTH) {
         qkd_job_t *job = calloc(1, sizeof(*job));
         if (!job) {
             ogs_error("[QKDN-PSK] No memory for key prefetch job");
@@ -269,6 +313,8 @@ static int qkd_tls_client_reuse_callback(
     SSL_SESSION *new_session = NULL;
     size_t identity_size;
     bool taken = false;
+    ogs_sbi_qkd_slot_entry_t entry;
+    double remaining = 0;
 
     if (!ssl || (md && EVP_MD_get_type(md) != NID_sha384) || !identity ||
             !identity_len || !session)
@@ -286,16 +332,20 @@ static int qkd_tls_client_reuse_callback(
         if (!psk)
             return 0;
 
+        /* Earliest-expiring key that still has qkd_min_remaining_s left;
+         * keys closer to expiry are wiped (the peer would reject them). */
         ogs_thread_mutex_lock(&qkd_client_mutex);
-        if (client->qkd.ready > 0) {
-            int i = --client->qkd.ready;
-            memcpy(psk->identity, client->qkd.identity[i],
-                    sizeof(psk->identity));
-            memcpy(psk->key, client->qkd.key[i], sizeof(psk->key));
-            OPENSSL_cleanse(client->qkd.identity[i],
-                    sizeof(client->qkd.identity[i]));
-            OPENSSL_cleanse(client->qkd.key[i], sizeof(client->qkd.key[i]));
-            taken = true;
+        {
+            double now = qkd_now();
+            if (ogs_sbi_qkd_slots_take(&client->qkd.slots, now,
+                        qkd_min_remaining_s, qkd_log_discard, client,
+                        &entry) == 0) {
+                memcpy(psk->identity, entry.identity, sizeof(psk->identity));
+                memcpy(psk->key, entry.key, sizeof(psk->key));
+                remaining = entry.expires - now;
+                OPENSSL_cleanse(&entry, sizeof(entry));
+                taken = true;
+            }
         }
         qkd_client_refill_locked(client);
         ogs_thread_mutex_unlock(&qkd_client_mutex);
@@ -311,8 +361,13 @@ static int qkd_tls_client_reuse_callback(
             qkd_ssl_psk_free(NULL, psk, NULL, 0, 0, NULL);
             return 0;
         }
-        qkd_log_fingerprint("SBI client connection key identity",
-                psk->identity);
+        {
+            char fingerprint[25];
+            if (qkd_fingerprint(psk->identity, fingerprint))
+                ogs_info("[QKDN-PSK] SBI client connection key identity "
+                        "fingerprint=%s remaining_s=%.3f", fingerprint,
+                        remaining);
+        }
     }
 
     identity_size = strnlen(psk->identity, sizeof(psk->identity));
@@ -349,10 +404,14 @@ static void qkd_client_worker(void *data)
         free(job);
 
         if (conn) {
+            double expires = 0;
+
+            /* Fresh mode uses the key immediately; expiry is not needed. */
             rv = qkd_psk_provider ? qkd_psk_provider(
                     conn->client->fqdn,
                     conn->qkd_identity, sizeof(conn->qkd_identity),
-                    conn->qkd_key, sizeof(conn->qkd_key)) : OGS_ERROR;
+                    conn->qkd_key, sizeof(conn->qkd_key), &expires) :
+                OGS_ERROR;
             if (rv == OGS_OK)
                 qkd_log_fingerprint("SBI client grant identity",
                         conn->qkd_identity);
@@ -363,31 +422,54 @@ static void qkd_client_worker(void *data)
             ogs_thread_cond_broadcast(&qkd_client_cond);
             ogs_thread_mutex_unlock(&qkd_client_mutex);
         } else if (client) {
-            char identity[QKD_PSK_IDENTITY_MAX] = {0};
-            unsigned char key[QKD_PSK_KEY_SIZE] = {0};
+            ogs_sbi_qkd_slot_entry_t entry;
+            double expires = 0, now;
+            const char *source = "kme";
+            bool warn_missing = false;
+            char fingerprint[25];
 
+            memset(&entry, 0, sizeof(entry));
             /* client->fqdn is immutable while fetching > 0: client removal
              * waits for this job before freeing the client. */
             rv = qkd_psk_provider ? qkd_psk_provider(client->fqdn,
-                    identity, sizeof(identity), key, sizeof(key)) : OGS_ERROR;
-            if (rv == OGS_OK)
-                qkd_log_fingerprint("SBI client prefetched key identity",
-                        identity);
-            ogs_thread_mutex_lock(&qkd_client_mutex);
+                    entry.identity, sizeof(entry.identity),
+                    entry.key, sizeof(entry.key), &expires) : OGS_ERROR;
+            now = qkd_now();
+            /* Unknown or implausible (> 1 day ahead) expiry: assume a short
+             * lifetime instead of trusting it. */
+            if (rv == OGS_OK && !(expires > 0 && expires < now + 86400)) {
+                expires = now + qkd_assumed_lifetime_s;
+                source = "assumed";
+                ogs_thread_mutex_lock(&qkd_client_mutex);
+                warn_missing = !qkd_expiry_missing_logged;
+                qkd_expiry_missing_logged = true;
+                ogs_thread_mutex_unlock(&qkd_client_mutex);
+                if (warn_missing)
+                    ogs_warn("[QKDN-PSK] KME reported no grant expiry; "
+                            "assuming %.0f s per key",
+                            qkd_assumed_lifetime_s);
+            }
+            entry.expires = expires;
             if (rv == OGS_OK &&
-                    client->qkd.ready < OGS_SBI_QKD_SLOT_DEPTH) {
-                int i = client->qkd.ready++;
-                memcpy(client->qkd.identity[i], identity, sizeof(identity));
-                memcpy(client->qkd.key[i], key, sizeof(key));
-            } else if (rv != OGS_OK) {
+                    qkd_fingerprint(entry.identity, fingerprint))
+                ogs_info("[QKDN-PSK] SBI client prefetched key identity "
+                        "fingerprint=%s remaining_s=%.3f expiry=%s",
+                        fingerprint, expires - now, source);
+            ogs_thread_mutex_lock(&qkd_client_mutex);
+            if (rv == OGS_OK) {
+                /* Make room by dropping expiring keys; a fresh key that
+                 * still finds the slot full is discarded. */
+                qkd_client_purge_locked(client);
+                if (ogs_sbi_qkd_slots_insert(&client->qkd.slots, &entry) != 0)
+                    ogs_warn("[QKDN-PSK] Prefetch slot full; key discarded");
+            } else {
                 client->qkd.failed = true;
             }
             client->qkd.fetching--;
             client->qkd.done = true;
             ogs_thread_cond_broadcast(&qkd_client_cond);
             ogs_thread_mutex_unlock(&qkd_client_mutex);
-            OPENSSL_cleanse(identity, sizeof(identity));
-            OPENSSL_cleanse(key, sizeof(key));
+            OPENSSL_cleanse(&entry, sizeof(entry));
         }
         (void)ogs_send(qkd_notify_fd[1], &notify, sizeof(notify), 0);
     }
@@ -424,7 +506,9 @@ static void qkd_client_completion_handler(
 
     ogs_list_for_each(&ogs_sbi_self()->client_list, client) {
         ogs_thread_mutex_lock(&qkd_client_mutex);
-        slot_ready = client->qkd.ready;
+        if (qkd_client_purge_locked(client) > 0)
+            qkd_client_refill_locked(client);
+        slot_ready = client->qkd.slots.ready;
         slot_fetching = client->qkd.fetching;
         slot_failed = client->qkd.failed;
         client->qkd.done = false;
@@ -505,7 +589,28 @@ void ogs_sbi_client_init(int num_of_sockinfo_pool, int num_of_connection_pool)
 #ifdef OPEN5GS_QKDN_SBI
     {
         const char *fresh = getenv("OPEN5GS_QKDN_FRESH_PER_REQUEST");
+        const char *value;
+        char *end = NULL;
+        double parsed;
+
         qkd_reuse_mode = !(fresh && strcmp(fresh, "1") == 0);
+        value = getenv("OPEN5GS_QKDN_KEY_MIN_REMAINING_S");
+        if (value && value[0]) {
+            parsed = strtod(value, &end);
+            ogs_assert(end && *end == '\0' && parsed >= 0 && parsed < 3600);
+            qkd_min_remaining_s = parsed;
+        }
+        value = getenv("OPEN5GS_QKDN_KEY_ASSUMED_LIFETIME_S");
+        if (value && value[0]) {
+            end = NULL;
+            parsed = strtod(value, &end);
+            ogs_assert(end && *end == '\0' && parsed > 0 && parsed < 3600);
+            qkd_assumed_lifetime_s = parsed;
+        }
+        if (qkd_reuse_mode)
+            ogs_info("[QKDN-PSK] Prefetched key policy: min_remaining_s=%.1f "
+                    "assumed_lifetime_s=%.1f order=earliest-expiry-first",
+                    qkd_min_remaining_s, qkd_assumed_lifetime_s);
     }
     qkd_ssl_ex_index = SSL_get_ex_new_index(
             0, NULL, NULL, NULL, qkd_ssl_psk_free);
@@ -1302,7 +1407,8 @@ static connection_t *connection_add(
                  * key (first use, or keys just consumed). Requests that
                  * reuse a live connection need no key at all. */
                 ogs_thread_mutex_lock(&qkd_client_mutex);
-                ready = client->qkd.ready;
+                qkd_client_purge_locked(client);
+                ready = client->qkd.slots.ready;
                 qkd_client_refill_locked(client);
                 ogs_thread_mutex_unlock(&qkd_client_mutex);
                 if (ready == 0) {

@@ -210,7 +210,7 @@ static CURLcode configure_qkdn_tls(CURL *curl, void *sslctx, void *userdata)
 
 static int request_key(const char *peer_sae, const char *key_id,
         unsigned char *key_bytes, char *returned_key_id,
-        size_t returned_key_id_size)
+        size_t returned_key_id_size, double *expires)
 {
     const char *base_url = getenv("OPEN5GS_QKDN_KEYS_URL");
     const char *pki_dir = getenv("OPEN5GS_QKDN_PKI_DIR");
@@ -223,10 +223,13 @@ static int request_key(const char *peer_sae, const char *key_id,
     CURL *curl = NULL;
     CURLcode result = CURLE_OK;
     cJSON *root = NULL, *keys = NULL, *entry = NULL, *id = NULL, *encoded = NULL;
+    cJSON *extension = NULL, *expiry = NULL;
     unsigned char decoded[QKDN_KEY_SIZE + 4];
     int decoded_length, decoded_size, padding, rv = OGS_ERROR;
     long status = 0;
 
+    if (expires)
+        *expires = 0;
     if (!valid_sae_id(peer_sae) || !base_url || !base_url[0] ||
             !pki_dir || !pki_dir[0] || !valid_sae_id(local_sae))
         return OGS_ERROR;
@@ -322,6 +325,17 @@ static int request_key(const char *peer_sae, const char *key_id,
         decoded_size -= padding;
     if (decoded_size != QKDN_KEY_SIZE) goto done;
     memcpy(key_bytes, decoded, QKDN_KEY_SIZE);
+    /* Optional grant expiry (UNIX seconds) from key_ID_extension.expires;
+     * absent from KMEs that predate it, in which case *expires stays 0. */
+    extension = cJSON_GetObjectItemCaseSensitive(entry, "key_ID_extension");
+    if (expires && cJSON_IsObject(extension)) {
+        expiry = cJSON_GetObjectItemCaseSensitive(extension, "expires");
+        /* Plain range check: the build uses -ffast-math, so isfinite()
+         * may be folded away. 1e11 s is far beyond any real expiry. */
+        if (cJSON_IsNumber(expiry) && expiry->valuedouble > 0 &&
+                expiry->valuedouble < 1e11)
+            *expires = expiry->valuedouble;
+    }
     if (returned_key_id) {
         if (strlen(id->valuestring) + 1 > returned_key_id_size)
             goto done;
@@ -350,7 +364,7 @@ done:
 
 int ogs_sbi_qkd_psk_provider(const char *target,
         char *identity, size_t identity_size,
-        unsigned char *key, size_t key_size)
+        unsigned char *key, size_t key_size, double *expires)
 {
     char peer_sae[QKDN_SAE_ID_SIZE], local_sae[QKDN_SAE_ID_SIZE] = {0};
     char key_id[QKDN_KEY_ID_SIZE] = {0};
@@ -362,7 +376,8 @@ int ogs_sbi_qkd_psk_provider(const char *target,
                 sizeof(peer_sae)) != OGS_OK)
         return OGS_ERROR;
     strcpy(local_sae, configured_local);
-    if (request_key(peer_sae, NULL, key, key_id, sizeof(key_id)) != OGS_OK)
+    if (request_key(peer_sae, NULL, key, key_id, sizeof(key_id),
+                expires) != OGS_OK)
         goto done;
     if (snprintf(identity, identity_size, "%s|%s", local_sae, key_id) >=
             (int)identity_size) {
@@ -407,7 +422,7 @@ int ogs_sbi_qkd_psk_server_callback(
     *separator = '\0';
     key_id = separator + 1;
     if (!valid_sae_id(peer_sae) || !valid_key_id(key_id) ||
-            request_key(peer_sae, key_id, key, NULL, 0) != OGS_OK)
+            request_key(peer_sae, key_id, key, NULL, 0, NULL) != OGS_OK)
         goto done;
 
     cipher = SSL_CIPHER_find(ssl, aes256_gcm_sha384);
