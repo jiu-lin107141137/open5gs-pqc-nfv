@@ -278,6 +278,10 @@ def test_split_tail_is_identical_reusable_and_combines_without_loss(pair):
     assert fragments[0][:2]==fragments[1][:2]
     second=a.ksa.get_keys('alice','bob',1,264)
     assert b.ksa.retrieve_keys('bob','alice',[second['keys'][0]['key_ID']])==second
+    for km in (a,b):
+        assert km.store.pool_status('AB')['available_bits']==initial-128-264
+        assert km.store.db.execute("SELECT sum(length(material)*8) FROM keys WHERE state='available'").fetchone()[0]==120
+    assert len(base64.b64decode(second['keys'][0]['key']))==33
 
 
 def test_direct_delivery_splits_1024_bit_qkd_round_rows(pair):
