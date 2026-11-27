@@ -1,0 +1,761 @@
+{
+  "version": 1,
+  "pki": "../.state/open5gs-all-nf-pki",
+  "haproxy": "/usr/sbin/haproxy",
+  "controller": {
+    "id": "controller",
+    "bind": "127.0.0.1",
+    "host": "127.0.0.1",
+    "port": 19600,
+    "backend_port": 19700,
+    "server_name": "gateway.local"
+  },
+  "nodes": [
+    {
+      "id": "A",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19601,
+      "backend_port": 19701,
+      "server_name": "gateway.local",
+      "etsi_port": 19611,
+      "etsi_backend_port": 19711
+    },
+    {
+      "id": "B",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19602,
+      "backend_port": 19702,
+      "server_name": "gateway.local",
+      "etsi_port": 19612,
+      "etsi_backend_port": 19712
+    },
+    {
+      "id": "C",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19603,
+      "backend_port": 19703,
+      "server_name": "gateway.local",
+      "etsi_port": 19613,
+      "etsi_backend_port": 19713
+    },
+    {
+      "id": "D",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19604,
+      "backend_port": 19704,
+      "server_name": "gateway.local",
+      "etsi_port": 19614,
+      "etsi_backend_port": 19714
+    },
+    {
+      "id": "E",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19605,
+      "backend_port": 19705,
+      "server_name": "gateway.local",
+      "etsi_port": 19615,
+      "etsi_backend_port": 19715
+    },
+    {
+      "id": "F",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19606,
+      "backend_port": 19706,
+      "server_name": "gateway.local",
+      "etsi_port": 19616,
+      "etsi_backend_port": 19716
+    },
+    {
+      "id": "G",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19607,
+      "backend_port": 19707,
+      "server_name": "gateway.local",
+      "etsi_port": 19617,
+      "etsi_backend_port": 19717
+    },
+    {
+      "id": "H",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19608,
+      "backend_port": 19708,
+      "server_name": "gateway.local",
+      "etsi_port": 19618,
+      "etsi_backend_port": 19718
+    },
+    {
+      "id": "I",
+      "bind": "127.0.0.1",
+      "host": "127.0.0.1",
+      "port": 19609,
+      "backend_port": 19709,
+      "server_name": "gateway.local",
+      "etsi_port": 19619,
+      "etsi_backend_port": 19719
+    }
+  ],
+  "links": [
+    {
+      "id": "AB",
+      "tx": "A",
+      "rx": "B",
+      "bb84": {
+        "raw_bits": 8192,
+        "output_bits": 1024,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AC",
+      "tx": "A",
+      "rx": "C",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AD",
+      "tx": "A",
+      "rx": "D",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AE",
+      "tx": "A",
+      "rx": "E",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AF",
+      "tx": "A",
+      "rx": "F",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AG",
+      "tx": "A",
+      "rx": "G",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AH",
+      "tx": "A",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "AI",
+      "tx": "A",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BC",
+      "tx": "B",
+      "rx": "C",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BD",
+      "tx": "B",
+      "rx": "D",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BE",
+      "tx": "B",
+      "rx": "E",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BF",
+      "tx": "B",
+      "rx": "F",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BG",
+      "tx": "B",
+      "rx": "G",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BH",
+      "tx": "B",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "BI",
+      "tx": "B",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "CD",
+      "tx": "C",
+      "rx": "D",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "CE",
+      "tx": "C",
+      "rx": "E",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "CF",
+      "tx": "C",
+      "rx": "F",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "CG",
+      "tx": "C",
+      "rx": "G",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "CH",
+      "tx": "C",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "CI",
+      "tx": "C",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "DE",
+      "tx": "D",
+      "rx": "E",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "DF",
+      "tx": "D",
+      "rx": "F",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "DG",
+      "tx": "D",
+      "rx": "G",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "DH",
+      "tx": "D",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "DI",
+      "tx": "D",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "EF",
+      "tx": "E",
+      "rx": "F",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "EG",
+      "tx": "E",
+      "rx": "G",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "EH",
+      "tx": "E",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "EI",
+      "tx": "E",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "FG",
+      "tx": "F",
+      "rx": "G",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "FH",
+      "tx": "F",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "FI",
+      "tx": "F",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "GH",
+      "tx": "G",
+      "rx": "H",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "GI",
+      "tx": "G",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    },
+    {
+      "id": "HI",
+      "tx": "H",
+      "rx": "I",
+      "bb84": {
+        "raw_bits": 4096,
+        "output_bits": 256,
+        "raw_rate_bps": 100000,
+        "delay_seconds": 0,
+        "loss_probability": 0,
+        "noise_model": "bit_flip",
+        "noise_probability": 0
+      }
+    }
+  ],
+  "km": {
+    "capacity_bits": 160000000,
+    "key_ttl_seconds": 82800,
+    "reservation_ttl_seconds": 60,
+    "delivery_window_seconds": 300
+  },
+  "saes": [
+    {
+      "id": "SAE-NRF",
+      "node": "A",
+      "peers": [
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-AMF",
+      "node": "B",
+      "peers": [
+        "SAE-NRF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-SMF",
+      "node": "C",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-AUSF",
+      "node": "D",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-UDM",
+      "node": "E",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-UDR",
+      "node": "F",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-PCF",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-PCF",
+      "node": "G",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-NSSF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-NSSF",
+      "node": "H",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-BSF"
+      ]
+    },
+    {
+      "id": "SAE-BSF",
+      "node": "I",
+      "peers": [
+        "SAE-NRF",
+        "SAE-AMF",
+        "SAE-SMF",
+        "SAE-AUSF",
+        "SAE-UDM",
+        "SAE-UDR",
+        "SAE-PCF",
+        "SAE-NSSF"
+      ]
+    }
+  ],
+  "generation": {
+    "enabled": true,
+    "target_bits": 32768,
+    "resume_bits": 24576,
+    "round_interval_seconds": 1,
+    "poll_seconds": 10,
+    "retry_seconds": 1,
+    "refresh_ahead_seconds": 900
+  },
+  "dashboard": {
+    "enabled": false,
+    "port": 8767,
+    "telemetry_interval_seconds": 1,
+    "stale_after_seconds": 4,
+    "offline_after_seconds": 12
+  }
+}
