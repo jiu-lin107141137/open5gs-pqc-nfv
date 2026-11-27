@@ -127,7 +127,8 @@ def step_subscribers():
 
 def step_verify():
     log('== 6. verification')
-    for n in [*['qkd-perf-'+x for x in ['db',*NFS]],*[f'qkd-perf-qkdn-{x}-1' for x in ['manager',*'abcdefghi']]]:
+    qkdn=list(load('g12v',ROOT/'scripts/vma_latency_gate12.py').QKDN.values())  # gate's own container names
+    for n in [*['qkd-perf-'+x for x in ['db',*NFS]],*qkdn]:
         s=json.loads(out(['docker','inspect',n]))[0]['State'];h=s.get('Health',{}).get('Status','-')
         log(f'{n:24s} running={s["Running"]} health={h}')
         if not s['Running']:raise SystemExit(n+' not running')
