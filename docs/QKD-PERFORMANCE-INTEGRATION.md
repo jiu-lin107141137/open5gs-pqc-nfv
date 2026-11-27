@@ -89,6 +89,14 @@ post-check `kme_failures_by_reason` = `enc_keys/insufficient_local_keys` 88 次�
   35 條 256 bit／輪的鏈路每輪 1 把、輪距 1 s，此次觀察約 0.3 把／s／鏈路，補滿 128 把約 400～450 s，小於 900 s。
 - 代價：閒置時每批材料在約 2400 s 時被新的一批取代，舊批仍會先被用掉（enc_keys 取最舊），沒用到的到 TTL 才過期，只影響材料使用率。
 
+### 3.1.2 manager 完整 status RPC 斷線（2026-11-27 VM A）
+
+現象：UE 測試後 manager `status`（RPC）連續回 `ConnectionError: connection closed`；補滿時（尚無 KME 請求紀錄）可讀。
+原因：回應超過 `common/transport.py` 的 `MAX_FRAME`（262144 bytes），`encode()` 拋出 ValueError，伺服端吞掉例外直接關線。
+9 節點 × 120 筆 telemetry history 加上每節點最近 40 筆 KME 請求，光 telemetry 就約 275 KB（測試重建）；5f624e1 在 pool 狀態增加的欄位約 3 KB。
+修正（不改協定上限）：RPC status 的 telemetry 以 `history_samples` 取代 history（約 95 KB；dashboard 仍經 HTTP 取得完整 history）；
+回應過大時改回 `{"ok":false,"error":"response_too_large"}`，不再無聲關線。
+
 ### 3.2 KME／manager 的安全日誌（docker logs 可讀）
 
 KME 每個 ETSI 014 請求輸出一行 JSON 到 stdout（不含金鑰、material、base64、HTTP 內容或例外文字）：
