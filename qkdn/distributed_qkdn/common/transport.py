@@ -21,6 +21,16 @@ def encode(value):
     return struct.pack('!I', len(raw)) + raw
 
 
+def response_frame(response):
+    """Encode an RPC response; an oversized result becomes a bounded error
+    reply instead of a silent close (the caller used to see only
+    'connection closed', 2026-11-27 manager status)."""
+    try:
+        return encode(response)
+    except ValueError:
+        return encode({'id': response['id'], 'ok': False, 'error': 'response_too_large'})
+
+
 def unique(pairs):
     value = {}
     for key, item in pairs:
@@ -179,8 +189,9 @@ class Server:
                 except (ValueError, PermissionError, NotImplementedError):
                     response = {'id': request['id'], 'ok': False, 'error': 'request_rejected'}
                 sequence += 1
+                frame = response_frame(response)
                 connection.settimeout(5)
-                connection.sendall(encode(response))
+                connection.sendall(frame)
         except (OSError, ValueError, RuntimeError, RecursionError):
             # Never log key-bearing requests or private protocol data.
             pass

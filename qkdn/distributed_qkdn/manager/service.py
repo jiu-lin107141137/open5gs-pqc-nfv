@@ -35,7 +35,7 @@ class ManagerService(BaseService):
                                    for ident in self.controller_controls} if self.generation_settings['enabled'] else {}
 
     def status_details(self):
-        return {'recovery': self.recovery.status(), 'telemetry': self.telemetry.snapshot(),
+        return {'recovery': self.recovery.status(), 'telemetry': self.telemetry.snapshot(history=False),
                 'dashboard_url': f'http://127.0.0.1:{self.dashboard.port}' if self.dashboard else None,
                 'relay': self.relay.status(), 'generation': {'settings': self.generation_settings,
                                'links': {ident: worker.status() for ident, worker in self.generation_workers.items()}},

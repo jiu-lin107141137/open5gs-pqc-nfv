@@ -114,17 +114,23 @@ class Telemetry:
                 'restarts': restarts, 'gaps': gaps, 'previous': previous, 'history': history}
         return {'accepted': True}
 
-    def snapshot(self):
+    def snapshot(self, history=True):
+        """history=False (RPC status): replace the per-node history with its
+        length. 9 nodes x 120 samples alone are ~160 KB and pushed the manager
+        status reply past transport.MAX_FRAME (2026-11-27 VM A). The dashboard
+        reads the full history over HTTP (dashboard_snapshot)."""
         with self.lock:
             now = self.clock()
             result = {}
             for node in self.links:
                 row = self.rows.get(node)
                 if row is None:
-                    result[node] = {'health': 'unknown', 'age_seconds': None, 'snapshot': None, 'history': []}
+                    result[node] = {'health': 'unknown', 'age_seconds': None, 'snapshot': None,
+                                    **({'history': []} if history else {'history_samples': 0})}
                     continue
                 age = max(0, now-row['received'])
                 health = 'offline' if age >= self.settings['offline_after_seconds'] else 'stale' if age >= self.settings['stale_after_seconds'] else 'online'
                 result[node] = {'health': health, 'age_seconds': age, 'boot': row['boot'], 'seq': row['seq'],
-                    'restarts': row['restarts'], 'sequence_gaps': row['gaps'], 'snapshot': copy.deepcopy(row['snapshot']), 'history': list(row['history'])}
+                    'restarts': row['restarts'], 'sequence_gaps': row['gaps'], 'snapshot': copy.deepcopy(row['snapshot']),
+                    **({'history': list(row['history'])} if history else {'history_samples': len(row['history'])})}
             return result
