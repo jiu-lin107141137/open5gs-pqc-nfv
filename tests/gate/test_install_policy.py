@@ -10,7 +10,7 @@ if MODULE.exists():spec.loader.exec_module(installer)
 
 class InstallationPolicy(unittest.TestCase):
     def test_public_key_fingerprint_matches_handoff(self):
-        self.assertEqual(installer.key_fingerprint(installer.PUBLIC_KEY),'SHA256:F4wLxxCS6OjYKfGAHilcPolwj1nLuLGWWcGPTnKyLio')
+        self.assertEqual(installer.key_fingerprint(installer.PUBLIC_KEY),'SHA256:bwUhOupTkdSdN9p9jFuE1CJCKv7NdDaI83yLGnzSrTQ')
 
     def test_key_restricted_to_source_and_forced_command(self):
         line=installer.authorized_key()

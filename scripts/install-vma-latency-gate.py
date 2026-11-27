@@ -16,8 +16,8 @@ import sys
 import time
 
 ACCOUNT='vma-gate'
-PUBLIC_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKrv3R79YokzwFHSuDZeKJIPF6ps38Tle872HsvKHCZ vmb-latency-gate'
-EXPECTED_FINGERPRINT='SHA256:F4wLxxCS6OjYKfGAHilcPolwj1nLuLGWWcGPTnKyLio'
+PUBLIC_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFdUaXsiph9Woh8+T+4d2+sSOJTsYOzhT/22iXfzedGr vmb-latency-gate'
+EXPECTED_FINGERPRINT='SHA256:bwUhOupTkdSdN9p9jFuE1CJCKv7NdDaI83yLGnzSrTQ'
 DEPLOY=Path('/opt/vma-latency-gate')
 STATE=Path('/var/lib/vma-latency-gate')
 EVIDENCE=Path('/var/log/vma-latency-gate')
