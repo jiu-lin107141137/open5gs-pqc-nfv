@@ -49,13 +49,13 @@ DEFAULT_UE_CONFIG = ROOT / 'docker-open5gs/configs/vmb/ue-vmb-imsi-0010112345678
 # UE image v2 (2026-11-19): rereg-release.patch + startup-plmn-guard.patch
 # (docker/ueransim-fix/Dockerfile.v2).  Results live under <results-root>/uev2/.
 UE_IMAGE = 'ueransim-ue:v3.2.7-rereg-startup-fix'
-UE_IMAGE_ID = 'sha256:4b5bbebe44e6f0e2d9fb0f4e643ac7cdf02a5594ec776bdcc02afb5b292ef1b2'
+UE_IMAGE_ID = 'sha256:d67931ce85edc68ef02609133e4d85aedb444ecc625aae4f7bb6c7108fc800ca'
 UE_SERIES = 'uev2'
 # previous image (v1, rereg-release.patch only); still checked so it never runs alongside
 UE_IMAGES_ALL = [UE_IMAGE, 'ueransim-ue:v3.2.7-rereg-fix']
 GNB_IMAGE_ID = 'sha256:a96247879c3e16b49ef1c02177298bf81fa5e987c075ca4599e9e631df87651d'
 # SCTP control experiment (trial only): same source build, NODELAY toggled by env
-GNB_CTRL_IMAGE_ID = 'sha256:d194a0e4339006c7b2f15a6b7a6474fa3ff6bf558d49e402192255b9f6486a63'
+GNB_CTRL_IMAGE_ID = 'sha256:cb4ee6270cac15e6c77a5c2ced19504c045bf27b95424d6b13b52294ce2eefb5'
 GNB_VARIANTS = {
     # primary series for formal runs (decision 2026-11-18): self-built nr-gnb, SCTP_NODELAY on
     'ctrl-on': {'container': 'gnb-ctrl-on', 'image_id': GNB_CTRL_IMAGE_ID,
