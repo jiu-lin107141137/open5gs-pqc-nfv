@@ -97,7 +97,7 @@ post-check `kme_failures_by_reason` = `enc_keys/insufficient_local_keys` 88 次�
 修正（不改協定上限）：RPC status 的 telemetry 以 `history_samples` 取代 history（約 95 KB；dashboard 仍經 HTTP 取得完整 history）；
 回應過大時改回 `{"ok":false,"error":"response_too_large"}`，不再無聲關線。
 
-### 3.1.3 AMF→UDM GET 逾時（2026-11-26T19:40Z pqc-qkd 診斷；原因未明，加診斷紀錄）
+### 3.1.3 AMF→UDM GET 逾時（2026-11-26T19:40Z pqc-qkd 診斷；2026-11-27 判定為 libcurl 漏處理緩衝輸入並加補救）
 
 已知（VM A 原始證據）：`Connection timer expired [METHOD:GET]` 19:40:07.147，`nudm-sdm/v2/<supi>/smf-select-data`；
 AMF 交易計時器（10 s）在 19:40:06.156 先到期，請求約在 19:39:56.15 送出。UDM 在 19:40:07.148（1 ms 後）記錄 `RST_STREAM received: stream_id=827`。
@@ -116,6 +116,38 @@ AMF 交易計時器（10 s）在 19:40:06.156 先到期，請求約在 19:39:56.
   `Closed stream … responded=…`。正常請求不多任何日誌。
 - `OPEN5GS_SBI_TRACE=1` 才開啟（預設關閉，正式場次不得開啟）：每個請求 client `send`／`done`（status、curl 結果、耗時、local_port、是否新建連線）、
   server `recv`／`resp`（stream、peer_port、耗時）。client `local_port` 與 server `peer_port` 相同即為同一條 TCP 連線。
+
+**2026-11-27 判讀（c77a17f 診斷 + VM B 重現）：AMF 端 libcurl 漏處理已到達的回應。**
+VM A 兩組各 1 h 都沒有重現逾時，但 pqc-qkd 有一筆同類 GET 耗時 8975.3 ms，時間線如下：
+- 03:08:34.585：AMF 送出請求。
+- 34.587：UDM 收到（stream 623、peer_port 52544）。
+- 34.590：UDM→UDR 完成（2.8 ms），UDM 準備好 200 回應（2.9 ms）。
+- 34.5906：UDM 送出加密資料；AMF 在 .590775 回 ACK。
+- 之後這條連線 8.97 s 沒有任何封包。
+- 43.560382：下一個封包是 AMF 新送的 DELETE（同一 UDM client）。舊的 GET 在新請求送出的同一毫秒完成，早於 DELETE 回應可能到達的時間。
+
+這段時間 AMF 其他連線有 79 個封包，其他 UE 的流程照常進行，AMF 容器 CPU 約 0%。由此排除 UDM、UDR、MongoDB、網路、QKD 金鑰和 AMF 主迴圈阻塞。
+
+機制（VM B 在 libcurl 8.16.0 與 8.23.0 重現，`tests/sbi-curl-stall/`）：
+- libcurl 對 OpenSSL 開了 read-ahead。UDM 每個 HTTP/2 frame 都是一筆獨立的 TLS record，同時到達的多筆回應會一次被讀進 OpenSSL。
+- 如果 libcurl 那一輪只跑「自己的回應排在前面」的傳輸，例如由 timer 觸發的一輪，這筆傳輸在自己的 stream 結束後就停止讀取（`h2_progress_ingress`）。
+- 因為下層「還有資料」，它也不把別的傳輸標記為 dirty。其他 stream 的 record 就留在 OpenSSL 裡（`SSL_has_pending`=1）。
+- socket 已經讀空，epoll 不會再通知，那筆傳輸要等同一連線有新請求才會被處理，否則就逾時。
+
+重現時讓一筆傳輸單獨跑一輪：8.16.0 有 19/20 輪卡住，8.23.0 有 20/20 輪卡住，新請求一到就放行。控制組全部為 0。升級 curl 不能解決這個問題。
+
+修正（`lib/sbi/client.c` 的 `client_run_buffered_input`，四組共用）：
+- 每次 `curl_multi_socket_action` 之後，用 `CURLINFO_TLS_SSL_PTR` 檢查這個 client 尚未完成的連線，看 OpenSSL 是否還有緩衝輸入。
+- 如果有，對這個 client 的輸入 socket 再跑一次 `CURL_CSELECT_IN`，最多 2 輪。
+- libcurl 8.16.0 的 `CURLINFO_ACTIVESOCKET` 會回 `CURL_SOCKET_BAD`，所以改由 `sock_cb` 登記的 socket 清單取得 socket。
+- 只剩不完整 record 時，這次額外執行只會讀到 EAGAIN，剩下的資料到達後會照常觸發 socket 事件。
+- 重現程式加上同一個補救後，兩個版本都是 0 卡住。
+
+常駐日誌（正式場次也開啟，數量用於每場統計）：
+- `SBI buffered TLS input without socket event: re-ran N socket(s), completed M request(s) [count=K]`：補救確實放行了請求。
+- `SBI slow response: elapsed_ms=… method=… status=… curl=… local_port=… uri=…`：任何 client 請求耗時 ≥ 1000 ms。
+
+限制：重現用的是人為觸發，AMF 裡是哪個 timer 或事件造成「只跑一筆傳輸」的那一輪，沒有直接證據。2026-11-26 的兩次 10 s 逾時沒有封包層證據，只能說和這個機制相符。
 
 ### 3.2 KME／manager 的安全日誌（docker logs 可讀）
 
@@ -181,6 +213,12 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
      每 60 s 記錄各節點 `kme_pool`／各鏈路 `deliverable_bits`：任何時刻各鏈路可發送數都不應降到 0；
      接著在這段時間內跑 qkd 與 pqc-qkd 10 UE 診斷，`enc_keys/insufficient_local_keys` 應為 0。
    - manager `status` 的 `generation.settings` 應顯示 `refresh_ahead_seconds`=900、`refresh_horizon_seconds`=1200。
+11. libcurl 緩衝輸入補救（第 3.1.3 節；新 NF 映像，四組共用）：
+   - 重現（任何有 Docker 的機器）：`docker build -t curl-h2-repro:local tests/sbi-curl-stall && docker run --rm curl-h2-repro:local /repro/run-forced.sh`。
+     `force=1 fix=0` 應卡住，`fix=1` 應為 0 卡住。
+   - 整合：pqc-qkd 與 classical 各 10 UE ≥ 60 min，trace 關閉。統計每組 `SBI slow response`、`SBI buffered TLS input without socket event`、
+     `Connection timer expired` 的次數，並記錄 client 計時器逾時與註冊失敗都是 0。
+     補救次數可以大於 0（代表本來會卡住的請求被放行），但不應有 ≥ 1000 ms 的 SBI 請求（握手或 QKD 等鑰另計）。
 
 ## 7. 已知限制
 
@@ -193,4 +231,6 @@ QKD 目標的 client 端 `CURLOPT_SSL_VERIFYPEER=0`（PSK 握手沒有憑證）�
 - `delivery_window_seconds`=300 會讓剩餘不到 300 s 的材料不再發給 NF（約 TTL 的 8%），只影響金鑰使用率，不影響安全性。
 - `refresh_ahead_seconds`=900 讓閒置的池約每 2400 s 換一批（第 3.1.1 節），QKDN 產生負載因此增加，屬 QKDN 元件 CPU，不計入 NF。
 - 預取深度固定為 2；若同一目標在補充完成前（毫秒級）需要第 3 條新連線，該握手會被拒絕並記錄 `No prefetched QKD key`。
+- `client_run_buffered_input` 是 libcurl 行為的補救，不是 libcurl 本身的修正；正式報告須說明使用的 libcurl 版本（8.16.0）與這個補救，
+  並附每場的補救次數與 `SBI slow response` 次數。
 - QKDN 為模擬，不代表資訊理論安全。

@@ -46,6 +46,7 @@
 static long sbi_conn_max_age_s;
 
 typedef struct sockinfo_s {
+    ogs_lnode_t lnode;              /* in sockinfo_list */
     ogs_poll_t *poll;
     curl_socket_t sockfd;
     int action;
@@ -117,6 +118,12 @@ static long sbi_easy_info_long(CURL *easy, CURLINFO info)
 
 static OGS_POOL(client_pool, ogs_sbi_client_t);
 static OGS_POOL(sockinfo_pool, sockinfo_t);
+/* Every live sockinfo_t of every client (see client_run_buffered_input). */
+static OGS_LIST(sockinfo_list);
+
+/* A completed request slower than this is logged as a warning, also in
+ * formal runs, so that such outliers can be counted per run. */
+#define SBI_SLOW_RESPONSE_MS 1000.0
 static OGS_POOL(connection_pool, connection_t);
 
 static size_t write_cb(void *contents, size_t size, size_t nmemb, void *data);
@@ -1615,7 +1622,8 @@ static void connection_timer_expired(void *data)
     connection_remove(conn);
 }
 
-static void check_multi_info(ogs_sbi_client_t *client)
+/* Returns the number of transfers completed in this call. */
+static int check_multi_info(ogs_sbi_client_t *client)
 {
     CURLM *multi = NULL;
     CURLMsg *resource;
@@ -1624,6 +1632,7 @@ static void check_multi_info(ogs_sbi_client_t *client)
     CURLcode res;
     connection_t *conn = NULL;
     ogs_sbi_response_t *response = NULL;
+    int completed = 0;
 
     ogs_assert(client);
     multi = client->multi;
@@ -1639,6 +1648,7 @@ static void check_multi_info(ogs_sbi_client_t *client)
         case CURLMSG_DONE:
             easy = resource->easy_handle;
             ogs_assert(easy);
+            completed++;
 
             curl_easy_getinfo(easy, CURLINFO_PRIVATE, &conn);
             ogs_assert(conn);
@@ -1712,6 +1722,14 @@ static void check_multi_info(ogs_sbi_client_t *client)
                         sbi_easy_info_long(easy, CURLINFO_NUM_CONNECTS),
                         url ? url : "-");
 
+            if (sbi_elapsed_ms(conn->start_time) >= SBI_SLOW_RESPONSE_MS)
+                ogs_warn("SBI slow response: elapsed_ms=%.1f method=%s "
+                        "status=%ld curl=%d local_port=%ld uri=%s",
+                        sbi_elapsed_ms(conn->start_time), conn->method,
+                        res_status, (int)res,
+                        sbi_easy_info_long(easy, CURLINFO_LOCAL_PORT),
+                        url ? url : "-");
+
             ogs_assert(conn->client_cb);
             if (res == CURLE_OK)
                 conn->client_cb(OGS_OK, response, conn->data);
@@ -1724,6 +1742,93 @@ static void check_multi_info(ogs_sbi_client_t *client)
             ogs_error("Unknown CURL resource[%d]", resource->msg);
             break;
         }
+    }
+
+    return completed;
+}
+
+/*
+ * Work around a libcurl event-API stall (reproduced with libcurl 8.16.0 and
+ * 8.23.0, see docs/QKD-PERFORMANCE-INTEGRATION.md 3.1.3):
+ *
+ * OpenSSL read-ahead can pull the TLS records of several HTTP/2 responses
+ * into its buffer at once. When libcurl runs only the transfer whose own
+ * response comes first (e.g. in a timer-driven pass), that transfer stops
+ * reading once its stream is closed, and the records of the other streams
+ * stay inside OpenSSL. The socket is then empty, so epoll never reports it
+ * again, and the other transfer waits until some later request on the same
+ * connection makes libcurl read again (observed: 8975 ms, otherwise a
+ * client timeout).
+ *
+ * After every libcurl pass, if a connection of this client still holds
+ * buffered TLS input, run this client's input sockets once more. A kick
+ * that finds only a partial record is harmless: libcurl reads, gets
+ * EAGAIN, and the rest of the record raises a normal socket event.
+ */
+#define SBI_BUFFERED_INPUT_MAX_PASSES 2
+#define SBI_BUFFERED_INPUT_MAX_FDS 16
+
+static uint64_t sbi_buffered_input_releases;
+
+static bool client_has_buffered_tls_input(ogs_sbi_client_t *client)
+{
+    connection_t *conn = NULL;
+
+    ogs_list_for_each(&client->connection_list, conn) {
+        struct curl_tlssessioninfo *info = NULL;
+
+        if (!conn->in_multi || !conn->easy)
+            continue;
+        if (curl_easy_getinfo(conn->easy, CURLINFO_TLS_SSL_PTR, &info) !=
+                CURLE_OK || !info)
+            continue;
+        if (info->backend != CURLSSLBACKEND_OPENSSL || !info->internals)
+            continue;
+        if (SSL_has_pending((SSL *)info->internals))
+            return true;
+    }
+    return false;
+}
+
+static void client_run_buffered_input(ogs_sbi_client_t *client)
+{
+    int pass;
+
+    for (pass = 0; pass < SBI_BUFFERED_INPUT_MAX_PASSES; pass++) {
+        /* libcurl 8.16.0 does not report the connection socket of a
+         * transfer (CURLINFO_ACTIVESOCKET is CURL_SOCKET_BAD), so every
+         * input socket of this client is run; there are only a few. */
+        curl_socket_t fds[SBI_BUFFERED_INPUT_MAX_FDS];
+        sockinfo_t *sockinfo = NULL;
+        int n = 0, i, released;
+
+        if (!client_has_buffered_tls_input(client))
+            return;
+
+        ogs_list_for_each(&sockinfo_list, sockinfo) {
+            if (sockinfo->client == client &&
+                (sockinfo->action & CURL_POLL_IN) &&
+                n < SBI_BUFFERED_INPUT_MAX_FDS)
+                fds[n++] = sockinfo->sockfd;
+        }
+        if (n == 0)
+            return;
+
+        for (i = 0; i < n; i++) {
+            CURLMcode rc = curl_multi_socket_action(client->multi, fds[i],
+                    CURL_CSELECT_IN, &client->still_running);
+            mcode_or_die("client_run_buffered_input: "
+                    "curl_multi_socket_action", rc);
+        }
+
+        released = check_multi_info(client);
+        if (released == 0)
+            return;             /* partial record: wait for the socket */
+
+        sbi_buffered_input_releases++;
+        ogs_warn("SBI buffered TLS input without socket event: re-ran %d "
+                "socket(s), completed %d request(s) [count=%llu]", n,
+                released, (unsigned long long)sbi_buffered_input_releases);
     }
 }
 
@@ -1891,6 +1996,7 @@ static void event_cb(short when, ogs_socket_t fd, void *data)
     mcode_or_die("event_cb: curl_multi_socket_action", rc);
 
     check_multi_info(client);
+    client_run_buffered_input(client);
     if (client->still_running <= 0) {
         ogs_timer_t *timer;
 
@@ -1935,6 +2041,7 @@ static void sock_new(curl_socket_t s,
     memset(sockinfo, 0, sizeof(sockinfo_t));
 
     sockinfo->client = client;
+    ogs_list_add(&sockinfo_list, sockinfo);
     sock_set(sockinfo, s, easy, action, client);
     curl_multi_assign(multi, s, sockinfo);
 }
@@ -1946,6 +2053,7 @@ static void sock_free(sockinfo_t *sockinfo, ogs_sbi_client_t *client)
     ogs_assert(sockinfo->poll);
 
     ogs_pollset_remove(sockinfo->poll);
+    ogs_list_remove(&sockinfo_list, sockinfo);
     ogs_pool_free(&sockinfo_pool, sockinfo);
 }
 
@@ -1982,6 +2090,7 @@ static void multi_timer_expired(void *data)
             multi, CURL_SOCKET_TIMEOUT, 0, &client->still_running);
     mcode_or_die("multi_timer_expired: curl_multi_socket_action", rc);
     check_multi_info(client);
+    client_run_buffered_input(client);
 }
 
 static int multi_timer_cb(CURLM *multi, long timeout_ms, void *cbp)
