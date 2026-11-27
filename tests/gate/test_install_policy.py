@@ -14,7 +14,7 @@ class InstallationPolicy(unittest.TestCase):
 
     def test_key_restricted_to_source_and_forced_command(self):
         line=installer.authorized_key()
-        self.assertTrue(line.startswith('restrict,from="192.168.83.130",command="/usr/local/bin/vma-latency-gate" '))
+        self.assertTrue(line.startswith('restrict,from="192.168.203.130",command="/usr/local/bin/vma-latency-gate" '))
         self.assertNotIn('environment=',line)
 
     def test_sudo_policy_only_allows_root_helper(self):

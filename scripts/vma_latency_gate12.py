@@ -219,8 +219,8 @@ class Gate(L.Gate):
                     if not {'qkd-perf-sbi','qkd-perf-qkdn_qkdn'}<=set(networks):raise ValueError()
             for n,port in [('amf','38412/sctp'),('upf','2152/udp')]:
                 bindings=indexed[CORE[n]]['HostConfig']['PortBindings'].get(port,[])
-                if not any(p['HostPort']==port.split('/')[0] and p['HostIp'] in ('0.0.0.0','','192.168.83.133') for p in bindings):raise ValueError()
-            if 'docker-host.external-ip:192.168.83.133' not in indexed[CORE['upf']]['HostConfig'].get('ExtraHosts',[]):raise ValueError()
+                if not any(p['HostPort']==port.split('/')[0] and p['HostIp'] in ('0.0.0.0','','192.168.203.131') for p in bindings):raise ValueError()
+            if 'docker-host.external-ip:192.168.203.131' not in indexed[CORE['upf']]['HostConfig'].get('ExtraHosts',[]):raise ValueError()
             if indexed[CORE['amf']]['NetworkSettings']['Networks']['qkd-perf-sbi'].get('GwPriority')!=100:raise ValueError()
         except (ValueError,KeyError,TypeError) as exc:raise Failure('New core runtime/profile/image/network/binding mismatch') from exc
 

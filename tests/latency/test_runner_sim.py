@@ -173,7 +173,7 @@ def install(world):
 
         def check(self, procs=None):
             if world.anomaly_at and time.monotonic() - self.t > world.anomaly_at:
-                return ['ens33 lost 192.168.83.130 (simulated)']
+                return ['ens33 lost 192.168.203.130 (simulated)']
             return []
 
     class RS:
@@ -213,7 +213,7 @@ def make_cfg(n, duration, tmp, **to):
         'duration': duration, 'interval': INTERVAL, 'base_imsi': 'imsi-001011234567891',
         'ue_config': str(cfgfile), 'ue_image': 'ue', 'gnb_container': 'gnb-vmb',
         'ue_network': 'net', 'ue_bridge': 'br', 'ue_bridge_ip': '10.200.0.1',
-        'iface': 'ens33', 'vmb_ip': '192.168.83.130', 'core_ip': '192.168.83.133',
+        'iface': 'ens33', 'vmb_ip': '192.168.203.130', 'core_ip': '192.168.203.131',
         'pcap': False, 'max_trigger_lateness': 0.5, 'gate_p99_ms': 50.0,
         'timeouts': timeouts, 'ng_setup_timeout': 5.0, 'switch_off_wait': 2.0,
         'repo_root': tmp,

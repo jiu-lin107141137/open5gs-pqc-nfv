@@ -76,7 +76,7 @@ def main():
     ap.add_argument('--max-lateness', type=float, default=0.5,
                     help='max allowed actual-minus-planned trigger delay; beyond it '
                          'the run stops as "cannot sustain period"')
-    ap.add_argument('--core-ip', default='192.168.83.133')
+    ap.add_argument('--core-ip', default='192.168.203.131')
     ap.add_argument('--iface', default='ens33')
     ap.add_argument('--no-pcap', action='store_true')
     a = ap.parse_args()

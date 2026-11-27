@@ -9,8 +9,8 @@ exec > >(tee "$OUT/report.txt") 2>&1
 trap 'chmod -R a+rX "$OUT"' EXIT
 printf 'VM A read-only diagnostics: %s\n' "$(date -Iseconds)"
 ip -4 -br addr
-ip route get 192.168.83.130
-ping -c 4 -W 2 192.168.83.130 || true
+ip route get 192.168.203.130
+ping -c 4 -W 2 192.168.203.130 || true
 nmcli -f DEVICE,TYPE,STATE device status
 bridge link show master br-ogs || true
 docker ps -a
@@ -27,7 +27,7 @@ for name in amf upf; do
   echo "=== $name namespace listeners and route ==="
   nsenter -t "$pid" -n ss -lnp -A sctp || true
   nsenter -t "$pid" -n ss -lunp || true
-  nsenter -t "$pid" -n ip route get 192.168.83.130 || true
+  nsenter -t "$pid" -n ip route get 192.168.203.130 || true
  fi
 done
 if [ "$(docker inspect -f '{{.State.Running}}' upf 2>/dev/null || true)" = true ]; then

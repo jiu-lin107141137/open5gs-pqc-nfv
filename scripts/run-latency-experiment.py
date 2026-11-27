@@ -315,8 +315,8 @@ def main():
     ap.add_argument('--ue-bridge', default='br-158aa05e1676')
     ap.add_argument('--ue-bridge-ip', default='10.200.0.1')
     ap.add_argument('--iface', default='ens33')
-    ap.add_argument('--vmb-ip', default='192.168.83.130')
-    ap.add_argument('--core-ip', default='192.168.83.133')
+    ap.add_argument('--vmb-ip', default='192.168.203.130')
+    ap.add_argument('--core-ip', default='192.168.203.131')
     ap.add_argument('--no-pcap', action='store_true')
     ap.add_argument('--max-trigger-lateness', type=float, default=1.0,
                     help='slot skipped as trigger_late beyond this (s)')

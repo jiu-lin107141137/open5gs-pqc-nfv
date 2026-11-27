@@ -20,7 +20,7 @@ def config(root):
 def items(cfg,profile='pqc-qkd'):
     rows=[]
     for n in g.NAMES:
-        rows.append(dict(Name='/qkd-perf-'+n,Id='id-'+n,Image=cfg['images'][n],State={'Running':True},Config={'Env':['OGS_TLS_PROFILE='+profile,'OPEN5GS_SBI_CONN_MAX_AGE_S=60','OPEN5GS_QKDN_FRESH_PER_REQUEST=0','OPEN5GS_STARTUP_WARMUP_SECONDS='+('0' if n=='nrf' else '10')]},HostConfig={'PortBindings':{},'ExtraHosts':['docker-host.external-ip:192.168.83.133']},NetworkSettings={'Networks':{'qkd-perf-sbi':{'GwPriority':100 if n=='amf' else 0},'qkd-perf-qkdn_qkdn':{}}}))
+        rows.append(dict(Name='/qkd-perf-'+n,Id='id-'+n,Image=cfg['images'][n],State={'Running':True},Config={'Env':['OGS_TLS_PROFILE='+profile,'OPEN5GS_SBI_CONN_MAX_AGE_S=60','OPEN5GS_QKDN_FRESH_PER_REQUEST=0','OPEN5GS_STARTUP_WARMUP_SECONDS='+('0' if n=='nrf' else '10')]},HostConfig={'PortBindings':{},'ExtraHosts':['docker-host.external-ip:192.168.203.131']},NetworkSettings={'Networks':{'qkd-perf-sbi':{'GwPriority':100 if n=='amf' else 0},'qkd-perf-qkdn_qkdn':{}}}))
     for n,port in [('amf','38412/sctp'),('upf','2152/udp')]:
         next(x for x in rows if x['Name']=='/qkd-perf-'+n)['HostConfig']['PortBindings'][port]=[{'HostPort':port.split('/')[0],'HostIp':'0.0.0.0'}]
     return rows

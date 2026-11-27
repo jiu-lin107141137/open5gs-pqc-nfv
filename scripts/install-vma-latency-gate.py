@@ -33,7 +33,7 @@ def key_fingerprint(key):
     return 'SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(key.split()[1])).digest()).decode().rstrip('=')
 
 def authorized_key():
-    return 'restrict,from="192.168.83.130",command="/usr/local/bin/vma-latency-gate" '+PUBLIC_KEY+'\n'
+    return 'restrict,from="192.168.203.130",command="/usr/local/bin/vma-latency-gate" '+PUBLIC_KEY+'\n'
 
 def sudo_policy():
     return 'Defaults:vma-gate env_reset\nDefaults:vma-gate secure_path=/usr/sbin:/usr/bin:/sbin:/bin\n'+\
@@ -90,7 +90,7 @@ def snapshot():
     project=item['Config']['Labels']['com.docker.compose.project']
     if not project or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789_-' for c in project):raise ValueError('Invalid Compose project name')
     env='\n'.join(['COMPOSE_PROJECT_NAME='+project,'OPEN5GS_VERSION=v2.7.6','UBUNTU_VERSION=jammy',
-        'MONGODB_VERSION=8.0','NODE_VERSION=20','DOCKER_HOST_IP=192.168.83.133',
+        'MONGODB_VERSION=8.0','NODE_VERSION=20','DOCKER_HOST_IP=192.168.203.131',
         'TLS_CERT_DIR='+str(runtime/'mldsa-certs'),'MLDSA_CERT_DIR='+str(runtime/'mldsa-certs'),
         'RSA_CERT_DIR='+str(runtime/'rsa-certs')])+'\n'
     write_root(runtime/'docker-open5gs/.env',env)
@@ -109,7 +109,7 @@ def snapshot():
 
 def ssh_configuration(fresh):
     # Existing SSH installations retain their other users and authentication policy.
-    prefix=('AllowUsers vma-gate@192.168.83.130\n' if fresh else '')
+    prefix=('AllowUsers vma-gate@192.168.203.130\n' if fresh else '')
     return prefix+'''Match User vma-gate
     AuthenticationMethods publickey
     PubkeyAuthentication yes
@@ -204,7 +204,7 @@ def main():
     conf=Path('/etc/ssh/sshd_config.d/00-vma-latency-gate.conf')
     oldconf=conf.read_text() if conf.exists() else None
     text=ssh_configuration(fresh)
-    if oldconf and oldconf.startswith('AllowUsers vma-gate@192.168.83.130\n'):text=ssh_configuration(True)
+    if oldconf and oldconf.startswith('AllowUsers vma-gate@192.168.203.130\n'):text=ssh_configuration(True)
     # SSH configuration activation is transactional; old policy remains if validation fails.
     write_root(conf,text,0o644)
     policy=Path('/etc/sudoers.d/vma-latency-gate')
@@ -225,7 +225,7 @@ def main():
     run(['/usr/bin/systemctl','reload','ssh'])
     # Only add a source-limited rule if an active UFW would otherwise block the requested service.
     if shutil.which('ufw') and 'Status: active' in capture(['/usr/sbin/ufw','status']):
-        run(['/usr/sbin/ufw','allow','from','192.168.83.130','to','any','port','22','proto','tcp'])
+        run(['/usr/sbin/ufw','allow','from','192.168.203.130','to','any','port','22','proto','tcp'])
     report={'installed_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'account':ACCOUNT,
             'gate_path':'/usr/local/bin/vma-latency-gate','root_helper':'/usr/local/libexec/vma-latency-gate-root',
             'public_key_fingerprint':EXPECTED_FINGERPRINT,
