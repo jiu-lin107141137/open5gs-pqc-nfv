@@ -82,6 +82,7 @@ typedef struct connection_s {
     ogs_sbi_client_t *client;
     ogs_sbi_client_cb_f client_cb;
     bool in_multi;
+    ogs_time_t start_time;          /* monotonic, for timeout/trace logs */
 #ifdef OPEN5GS_QKDN_SBI
     bool qkd_target;        /* request to a QKDN-mapped SBI peer */
     bool qkd_waiting;       /* reuse mode: held until a key is prefetched */
@@ -94,6 +95,25 @@ typedef struct connection_s {
     unsigned char qkd_key[QKD_PSK_KEY_SIZE];
 #endif
 } connection_t;
+
+/* OPEN5GS_SBI_TRACE=1: one INFO line per request send/completion
+ * ([SBI-TRACE], diagnostics only; off by default and in formal runs).
+ * local_port identifies the TCP connection and matches the server-side
+ * peer_port of the same request. */
+static bool sbi_trace;
+
+static double sbi_elapsed_ms(ogs_time_t start)
+{
+    return start ? (double)(ogs_get_monotonic_time() - start) / 1000.0 : -1;
+}
+
+static long sbi_easy_info_long(CURL *easy, CURLINFO info)
+{
+    long value = -1;
+    if (!easy || curl_easy_getinfo(easy, info, &value) != CURLE_OK)
+        return -1;
+    return value;
+}
 
 static OGS_POOL(client_pool, ogs_sbi_client_t);
 static OGS_POOL(sockinfo_pool, sockinfo_t);
@@ -557,6 +577,13 @@ void ogs_sbi_client_init(int num_of_sockinfo_pool, int num_of_connection_pool)
     int i;
 
     curl_global_init(CURL_GLOBAL_DEFAULT);
+
+    {
+        const char *trace = getenv("OPEN5GS_SBI_TRACE");
+        sbi_trace = trace && strcmp(trace, "1") == 0;
+        if (sbi_trace)
+            ogs_info("[SBI-TRACE] client request tracing enabled");
+    }
 
     ogs_list_init(&ogs_sbi_self()->client_list);
     ogs_pool_init(&client_pool, ogs_app()->pool.nf);
@@ -1174,6 +1201,7 @@ static connection_t *connection_add(
     conn->client = client;
     conn->client_cb = client_cb;
     conn->data = data;
+    conn->start_time = ogs_get_monotonic_time();
 
     conn->method = ogs_strdup(request->h.method);
     if (!conn->method) {
@@ -1567,6 +1595,19 @@ static void connection_timer_expired(void *data)
         ogs_error("Effective URL: %s", effective_url);
     else
         ogs_error("curl_easy_getinfo() failed [%s]", curl_easy_strerror(res));
+    /* Error path only: where the request was when it timed out.
+     * in_multi=0 means it never reached libcurl (e.g. QKD key wait);
+     * local_port=0/-1 means no connection was bound yet. */
+    ogs_error("Connection timer state: elapsed_ms=%.1f in_multi=%d "
+            "qkd_waiting=%d local_port=%ld new_connections=%ld",
+            sbi_elapsed_ms(conn->start_time), conn->in_multi ? 1 : 0,
+#ifdef OPEN5GS_QKDN_SBI
+            conn->qkd_waiting ? 1 : 0,
+#else
+            0,
+#endif
+            sbi_easy_info_long(conn->easy, CURLINFO_LOCAL_PORT),
+            sbi_easy_info_long(conn->easy, CURLINFO_NUM_CONNECTS));
 
     ogs_assert(conn->client_cb);
     conn->client_cb(OGS_TIMEUP, NULL, conn->data);
@@ -1661,6 +1702,16 @@ static void check_multi_info(ogs_sbi_client_t *client)
             } else
                 ogs_warn("%s (%d): %s", curl_easy_strerror(res), res, conn->error);
 
+            if (sbi_trace)
+                ogs_info("[SBI-TRACE] client done conn=%p method=%s status=%ld "
+                        "curl=%d elapsed_ms=%.1f local_port=%ld "
+                        "new_connections=%ld uri=%s", (void *)conn,
+                        conn->method, res_status, (int)res,
+                        sbi_elapsed_ms(conn->start_time),
+                        sbi_easy_info_long(easy, CURLINFO_LOCAL_PORT),
+                        sbi_easy_info_long(easy, CURLINFO_NUM_CONNECTS),
+                        url ? url : "-");
+
             ogs_assert(conn->client_cb);
             if (res == CURLE_OK)
                 conn->client_cb(OGS_OK, response, conn->data);
@@ -1696,6 +1747,10 @@ bool ogs_sbi_client_send_request(
         ogs_error("connection_add() failed");
         return false;
     }
+    if (sbi_trace)
+        ogs_info("[SBI-TRACE] client send conn=%p method=%s in_multi=%d uri=%s",
+                (void *)conn, request->h.method, conn->in_multi ? 1 : 0,
+                request->h.uri);
 
     return true;
 }

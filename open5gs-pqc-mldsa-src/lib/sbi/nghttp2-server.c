@@ -109,6 +109,8 @@ typedef struct ogs_sbi_stream_s {
     int32_t                 stream_id;
     ogs_sbi_request_t       *request;
     bool                    memory_overflow;
+    ogs_time_t              recv_time;  /* monotonic; set at END_STREAM */
+    int                     status;     /* response submitted (0: none) */
 
     ogs_sbi_session_t       *session;
 } ogs_sbi_stream_t;
@@ -142,10 +144,33 @@ static ogs_poll_t *tls_notify_poll;
 static ogs_sbi_session_t *tls_completion_head;
 static ogs_sbi_session_t *tls_completion_tail;
 
+/* OPEN5GS_SBI_TRACE=1: one INFO line per request receive/response
+ * ([SBI-TRACE]); peer_port matches the client-side local_port. */
+static bool sbi_server_trace;
+
+static double stream_elapsed_ms(ogs_sbi_stream_t *stream)
+{
+    return stream && stream->recv_time ?
+        (double)(ogs_get_monotonic_time() - stream->recv_time) / 1000.0 : -1;
+}
+
+static int stream_peer_port(ogs_sbi_stream_t *stream)
+{
+    return stream && stream->session && stream->session->addr ?
+        (int)OGS_PORT(stream->session->addr) : -1;
+}
+
 static void server_init(int num_of_session_pool, int num_of_stream_pool)
 {
     int i;
     int rv;
+
+    {
+        const char *trace = getenv("OPEN5GS_SBI_TRACE");
+        sbi_server_trace = trace && strcmp(trace, "1") == 0;
+        if (sbi_server_trace)
+            ogs_info("[SBI-TRACE] server request tracing enabled");
+    }
 
     ogs_pool_init(&session_pool, num_of_session_pool);
     ogs_pool_init(&stream_pool, num_of_stream_pool);
@@ -941,6 +966,11 @@ static bool server_send_rspmem_persistent(
     }
 
     ogs_debug("STATUS [%d]", response->status);
+    stream->status = response->status;
+    if (sbi_server_trace)
+        ogs_info("[SBI-TRACE] server resp stream=%d peer_port=%d status=%d "
+                "elapsed_ms=%.1f", stream->stream_id, stream_peer_port(stream),
+                response->status, stream_elapsed_ms(stream));
 
     if (response->http.content && response->http.content_length) {
         nghttp2_data_provider data_prd;
@@ -1557,6 +1587,13 @@ static int on_frame_recv(nghttp2_session *session,
                 break;
             }
 
+            stream->recv_time = ogs_get_monotonic_time();
+            if (sbi_server_trace)
+                ogs_info("[SBI-TRACE] server recv stream=%d peer_port=%d "
+                        "method=%s uri=%s", stream->stream_id,
+                        stream_peer_port(stream), request->h.method,
+                        request->h.uri);
+
             if (server->cb(request,
                         OGS_UINT_TO_POINTER(stream->id)) != OGS_OK) {
                 ogs_warn("server callback error");
@@ -1617,6 +1654,17 @@ static int on_frame_recv(nghttp2_session *session,
         break;
     case NGHTTP2_RST_STREAM:
         ogs_info("RST_STREAM received: stream_id=%d", frame->hd.stream_id);
+        stream = nghttp2_session_get_stream_user_data(
+                session, frame->hd.stream_id);
+        /* Which request the peer cancelled, and whether it was answered. */
+        if (stream && stream->request)
+            ogs_info("RST_STREAM stream_id=%d error_code=%u peer_port=%d "
+                    "responded=%d elapsed_ms=%.1f [%s] %s",
+                    frame->hd.stream_id, frame->rst_stream.error_code,
+                    stream_peer_port(stream), stream->status,
+                    stream_elapsed_ms(stream),
+                    stream->request->h.method ? stream->request->h.method : "-",
+                    stream->request->h.uri ? stream->request->h.uri : "-");
         break;
     case NGHTTP2_PING:
         if (frame->hd.flags & NGHTTP2_FLAG_ACK)
@@ -1650,6 +1698,16 @@ static int on_stream_close(nghttp2_session *session, int32_t stream_id,
     if (error_code) {
         ogs_error("on_stream_close_callback() failed (%d:%s)",
                     error_code, nghttp2_http2_strerror(error_code));
+        /* Error path only: the request that was open when the stream was
+         * reset (responded=0: no response had been submitted). */
+        ogs_error("Closed stream %d peer_port=%d responded=%d "
+                "elapsed_ms=%.1f [%s] %s", stream_id,
+                stream_peer_port(stream), stream->status,
+                stream_elapsed_ms(stream),
+                stream->request && stream->request->h.method ?
+                    stream->request->h.method : "-",
+                stream->request && stream->request->h.uri ?
+                    stream->request->h.uri : "-");
         nghttp2_submit_rst_stream(
                 session, NGHTTP2_FLAG_NONE, stream_id, error_code);
     }

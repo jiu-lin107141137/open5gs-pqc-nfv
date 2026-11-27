@@ -97,6 +97,26 @@ post-check `kme_failures_by_reason` = `enc_keys/insufficient_local_keys` 88 次�
 修正（不改協定上限）：RPC status 的 telemetry 以 `history_samples` 取代 history（約 95 KB；dashboard 仍經 HTTP 取得完整 history）；
 回應過大時改回 `{"ok":false,"error":"response_too_large"}`，不再無聲關線。
 
+### 3.1.3 AMF→UDM GET 逾時（2026-11-26T19:40Z pqc-qkd 診斷；原因未明，加診斷紀錄）
+
+已知（VM A 原始證據）：`Connection timer expired [METHOD:GET]` 19:40:07.147，`nudm-sdm/v2/<supi>/smf-select-data`；
+AMF 交易計時器（10 s）在 19:40:06.156 先到期，請求約在 19:39:56.15 送出。UDM 在 19:40:07.148（1 ms 後）記錄 `RST_STREAM received: stream_id=827`。
+另一筆相同 URI 的逾時見於 qkd 短 grant 診斷（16:38:19，IMSI…900）。
+
+推論（時間吻合，尚非證明）：RST_STREAM 是 AMF 取消這個 GET，表示請求已經過既有連線送到 UDM，UDM 10 s 內沒有回應。據此排除：
+- AMF 端等金鑰：AMF→UDM 連線 19:39:05 建立，送出時約 50 s，未達 60 s 上限，也不需要新金鑰；
+- 握手／KME：窗口內沒有 AMF→UDM 新握手，node E 沒有 dec_keys，18 筆 KME audit 最大 215 ms；
+- 伺服端 KME 查詢阻塞主迴圈：QKD server 的 `SSL_accept`（含 dec_keys）在 `tls_accept_worker` 執行緒執行，不在 NF 主迴圈。
+剩下的可能：UDM→UDR 這段（UDM→UDR 連線同在 19:39:05 建立）、UDR／MongoDB、或 UDM 本身處理。現有 INFO 日誌沒有逐請求的 URI／stream／時間，無法區分。
+
+加入的診斷紀錄（`lib/sbi/client.c`、`lib/sbi/nghttp2-server.c`）：
+- 一律開啟、只在錯誤路徑：client 連線計時器到期時多一行
+  `Connection timer state: elapsed_ms=… in_multi=… qkd_waiting=… local_port=… new_connections=…`；
+  server 串流被重設時 `RST_STREAM stream_id=… peer_port=… responded=<status|0> elapsed_ms=… [GET] <uri>` 與
+  `Closed stream … responded=…`。正常請求不多任何日誌。
+- `OPEN5GS_SBI_TRACE=1` 才開啟（預設關閉，正式場次不得開啟）：每個請求 client `send`／`done`（status、curl 結果、耗時、local_port、是否新建連線）、
+  server `recv`／`resp`（stream、peer_port、耗時）。client `local_port` 與 server `peer_port` 相同即為同一條 TCP 連線。
+
 ### 3.2 KME／manager 的安全日誌（docker logs 可讀）
 
 KME 每個 ETSI 014 請求輸出一行 JSON 到 stdout（不含金鑰、material、base64、HTTP 內容或例外文字）：
