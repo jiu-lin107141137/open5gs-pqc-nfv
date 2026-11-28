@@ -35,8 +35,9 @@ VERBS = {
     'abort': [RUN_ID_RE],
     'logs': [LOG_SOURCE_RE, UTC_RE, UTC_RE],
 }
-TIMEOUTS = {'status': 30, 'prepare': 900, 'post-check': 300, 'abort': 120, 'logs': 60}
-# gate >= 1.3 (docs/VMA-GATE-1.2.md section 10): CPU isolation and QKDN readiness
+TIMEOUTS = {'status': 30, 'prepare': 1320, 'post-check': 300, 'abort': 120, 'logs': 60}
+# prepare 1320 s: gate 1.3 waits up to 900 s for the QKDN pool (root deadline 1200 s,
+# SSH launcher 1260 s).  gate >= 1.3 (docs/VMA-GATE-1.2.md section 10): CPU isolation and QKDN readiness
 CORE_CONTAINERS = ('db', 'nrf', 'amf', 'smf', 'ausf', 'udm', 'udr', 'pcf', 'nssf', 'bsf', 'upf')
 QKDN_CONTAINERS = ('qkdn-manager',) + tuple(f'qkdn-node-{c}' for c in 'abcdefghi')
 QKDN_NODES = 9
