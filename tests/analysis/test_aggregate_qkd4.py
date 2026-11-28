@@ -161,6 +161,21 @@ class Aggregate4Tests(unittest.TestCase):
         self.assertIn('Excluded runs', s)
         self.assertIn(self.bad, s)
 
+    def test_chinese_figures(self):
+        """report_zh.py --qkd4 renders the Chinese thesis figures and captions from the tables."""
+        p = subprocess.run([sys.executable, str(ROOT / 'scripts/analysis/report_zh.py'), '--qkd4', str(self.out)],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr[-3000:])
+        for f in ('zh_latency_vs_ues_rereg', 'zh_latency_diff_initial', 'zh_latency_cdf_rereg',
+                  'zh_first_registration', 'zh_sbi_vs_ues', 'zh_sbi_rate_diff', 'zh_cpu_vs_ues', 'zh_cpu_diff',
+                  'zh_handshakes_km_vs_ues', 'zh_handshake_timeline'):
+            for ext in ('png', 'svg', 'pdf'):
+                self.assertTrue((self.out / 'figures-zh' / f'{f}.{ext}').is_file(), f'{f}.{ext}')
+        cap = (self.out / 'FIGURES-qkd4.zh-TW.md').read_text()
+        self.assertIn('計入的正式 run：24 個', cap)
+        self.assertIn('PQC+QKD 660 ms', cap)                      # first-registration median from the tables
+        self.assertNotIn('nan', cap)
+
 
 if __name__ == '__main__':
     unittest.main()
