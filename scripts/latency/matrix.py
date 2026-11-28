@@ -22,7 +22,7 @@ WILLIAMS4 = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
 
 
 def make_plan(ues_list, repeats, duration, interval, gnb_variant, mode,
-              profiles=PROFILE_PAIR, conn_max_age_s=None) -> dict:
+              profiles=PROFILE_PAIR, conn_max_age_s=None, resource_policy=None) -> dict:
     """Two profiles: per N, rep r runs both, order alternating C,P / P,C / C,P ...
     (ABBA-style) to spread time drift over both groups.  Four profiles: each
     (N, rep) block runs all four in the next row of a Williams Latin square,
@@ -57,6 +57,10 @@ def make_plan(ues_list, repeats, duration, interval, gnb_variant, mode,
         body['version'] = 2
         body['profiles'] = list(profiles)
         body['conn_max_age_s'] = conn_max_age_s
+    if resource_policy is not None:
+        # gate >= 1.3: CPU isolation and QKDN readiness checked at every prepare
+        body['version'] = 3
+        body['resource_policy'] = dict(resource_policy)
     body['sha256'] = plan_hash(body)
     return body
 
@@ -114,7 +118,9 @@ def run_matrix(plan: dict, gate: VmaGate, rep_dir_fn, run_fn, preflight_fn, log=
         try:
             prep = gate.prepare(e['profile'], run_id, e['ues'],
                                 gate_v12=gate_minor(st) >= (1, 2),
-                                conn_max_age_s=plan.get('conn_max_age_s'))
+                                conn_max_age_s=plan.get('conn_max_age_s'),
+                                resource_policy=plan.get('resource_policy'),
+                                gate_v13=gate_minor(st) >= (1, 3))
         except (GateError, ValueError) as ex:
             # VM A may already have rebuilt the core / started monitoring for this run_id
             ab = None

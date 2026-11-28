@@ -326,5 +326,84 @@ class FourProfileTests(unittest.TestCase):
         self.assertEqual(post_check_flags({'gate_version': '1.1.0'}, base, 'pqc'), [])
 
 
+class Gate13Tests(unittest.TestCase):
+    """Gate 1.3 (docs/VMA-GATE-1.2.md section 10): cpuset isolation, QKDN readiness."""
+    ALL = ('classical', 'pqc', 'qkd', 'pqc-qkd')
+    RP = {'core_cpuset': '0-2', 'qkdn_cpuset': '3-5', 'qkdn_running': 'all_profiles',
+          'qkdn_min_link_bits': 16384}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.env = dict(os.environ)
+        os.environ.update(FAKE_GATE_VERSION='1.3.0', FAKE_GATE_DROPS='0',
+                          FAKE_GATE_PROFILE_FILE=str(self.tmp / 'prof'))
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.env)
+
+    def _gate(self, mode='ok'):
+        os.environ['FAKE_GATE_MODE'] = mode
+        return VmaGate('h', 'u', 'k', 'kh', self.tmp / 'calls.jsonl', ssh_cmd=FAKE)
+
+    def test_plan_v3_carries_policy_in_hash(self):
+        p = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal', self.ALL, 60, self.RP)
+        self.assertEqual((p['version'], p['resource_policy']), (3, self.RP))
+        q = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal', self.ALL, 60,
+                         dict(self.RP, core_cpuset='0-3'))
+        self.assertNotEqual(p['sha256'], q['sha256'])
+
+    def test_prepare_checks_cpuset_and_pool(self):
+        kw = dict(gate_v12=True, conn_max_age_s=0, resource_policy=self.RP)
+        for prof in self.ALL:
+            self._gate().prepare(prof, RID, 10, gate_v13=True, **kw)
+        with self.assertRaises(GateError):
+            self._gate().prepare('qkd', RID, 10, gate_v13=False, **kw)        # old gate
+        with self.assertRaisesRegex(GateError, 'cpuset amf'):
+            self._gate('cpusetwrong').prepare('classical', RID, 10, gate_v13=True, **kw)
+        with self.assertRaisesRegex(GateError, 'pool not ready'):
+            self._gate('poolnotready').prepare('pqc-qkd', RID, 10, gate_v13=True, **kw)
+        # the pool threshold only gates QKD profiles
+        self._gate('poolnotready').prepare('pqc', RID, 10, gate_v13=True, **kw)
+        os.environ['FAKE_GATE_CORE_CPUSET'] = '0-3'                           # gate prepare lost it
+        with self.assertRaisesRegex(GateError, 'cpuset db'):
+            self._gate().prepare('pqc', RID, 10, gate_v13=True, **kw)
+
+    def test_matrix_v3_clean_and_stops_on_lost_cpuset(self):
+        for mode, stopped in (('ok', None), ('cpusetwrong', 'prepare')):
+            os.environ['FAKE_GATE_MODE'] = mode
+            plan = mx.make_plan([10], 1, 300, 10, 'ctrl-on', 'formal', self.ALL, 0, self.RP)
+            mt = MatrixTests()
+            mt.tmp = Path(tempfile.mkdtemp(dir=self.tmp))
+            run_fn, rep, calls = mt.runner([])
+            g = VmaGate('h', 'u', 'k', 'kh', self.tmp / 'calls.jsonl', ssh_cmd=FAKE)
+            r = mx.run_matrix(plan, g, rep, run_fn, lambda e: [], lambda *_: None)
+            self.assertEqual(r['stopped'], stopped)
+            if stopped is None:
+                flags = [json.loads(f.read_text())['flags'] for f in (mt.tmp / 'runs').glob('*/*/vma.json')]
+                self.assertEqual(flags, [[]] * 4)
+
+    def test_window_flags(self):
+        from latency.vma import post_check_flags
+        st = {'gate_version': '1.3.0'}
+        g = self._gate('kmeslow')
+        g.prepare('pqc-qkd', RID, 10, gate_v12=True, conn_max_age_s=0,
+                  resource_policy=self.RP, gate_v13=True)
+        pc = g.post_check(RID, '2026-11-18T13:25:37+00:00', '2026-11-18T13:30:37+00:00', 600)
+        f = post_check_flags(st, pc, 'pqc-qkd')
+        self.assertIn('kme_slow', f)
+        self.assertIn('sbi_slow_responses', f)
+        self.assertEqual(post_check_flags(st, {}, 'classical'),
+                         ['sbi_files_missing', 'sbi_capture_drops_unknown', 'tls_handshakes_missing',
+                          'cpuset_unverified', 'qkdn_health_missing', 'sbi_events_missing'])
+        ok = {'resource_policy': {'cpuset_changed': True},
+              'qkdn_health': {'not_online_samples': 2},
+              'sbi_events': {'slow_responses': 0, 'buffered_input_releases': 1,
+                             'connection_timer_expired': 3, 'smf_unhandled_sbi_events': 4}}
+        from latency.vma import _gate13_flags
+        self.assertEqual(_gate13_flags('classical', ok),
+                         ['cpuset_changed', 'qkdn_degraded', 'sbi_timeouts', 'smf_stuck_context'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -36,6 +36,11 @@ VERBS = {
     'logs': [LOG_SOURCE_RE, UTC_RE, UTC_RE],
 }
 TIMEOUTS = {'status': 30, 'prepare': 900, 'post-check': 300, 'abort': 120, 'logs': 60}
+# gate >= 1.3 (docs/VMA-GATE-1.2.md section 10): CPU isolation and QKDN readiness
+CORE_CONTAINERS = ('db', 'nrf', 'amf', 'smf', 'ausf', 'udm', 'udr', 'pcf', 'nssf', 'bsf', 'upf')
+QKDN_CONTAINERS = ('qkdn-manager',) + tuple(f'qkdn-node-{c}' for c in 'abcdefghi')
+QKDN_NODES = 9
+KME_SLOW_MS = 3000          # NF qkdn-client CURLOPT_TIMEOUT_MS
 EXIT_MEANING = {0: 'ok', 1: 'step failed', 2: 'bad argument / not allowed', 3: 'busy'}
 
 
@@ -122,6 +127,8 @@ def post_check_flags(status: dict, post: dict, profile: str | None = None) -> li
             flags.append('sbi_capture_drops')
     if gate_minor(status) >= (1, 2) and profile:
         flags += _tls_qkd_flags(profile, post)
+    if gate_minor(status) >= (1, 3) and profile:
+        flags += _gate13_flags(profile, post)
     if post.get('warnings'):
         flags.append('vma_post_check_warnings')
     return flags
@@ -165,6 +172,71 @@ def _tls_qkd_flags(profile: str, post: dict) -> list[str]:
     if not post.get('qkdn_resources_file') or not post.get('km_traffic_file'):
         flags.append('qkdn_files_missing')
     return sorted(set(flags), key=flags.index)
+
+
+def _gate13_flags(profile: str, post: dict) -> list[str]:
+    """Gate >= 1.3 window evidence (record and flag, never stop)."""
+    flags = []
+    rp = post.get('resource_policy')
+    if not isinstance(rp, dict) or rp.get('cpuset_changed') is not False:
+        flags.append('cpuset_unverified' if not isinstance(rp, dict)
+                     or rp.get('cpuset_changed') is None else 'cpuset_changed')
+    h = post.get('qkdn_health')
+    bad = _count(h.get('not_online_samples')) if isinstance(h, dict) else None
+    if bad is None:
+        flags.append('qkdn_health_missing')
+    elif bad:
+        flags.append('qkdn_degraded')
+    sbi = post.get('sbi_events')
+    if not isinstance(sbi, dict) or any(_count(sbi.get(k)) is None for k in
+                                        ('slow_responses', 'buffered_input_releases',
+                                         'connection_timer_expired', 'smf_unhandled_sbi_events')):
+        flags.append('sbi_events_missing')
+    else:
+        if sbi['slow_responses']:
+            flags.append('sbi_slow_responses')
+        if sbi['connection_timer_expired']:
+            flags.append('sbi_timeouts')
+        if sbi['smf_unhandled_sbi_events']:
+            flags.append('smf_stuck_context')
+    if profile in QKD_PROFILES:
+        lat = ((post.get('qkd') or {}).get('kme_latency_ms') or {})
+        mx = lat.get('max') if isinstance(lat, dict) else None
+        if not isinstance(mx, (int, float)) or isinstance(mx, bool):
+            flags.append('kme_latency_missing')
+        elif mx >= KME_SLOW_MS:
+            flags.append('kme_slow')
+    return flags
+
+
+def resource_policy_problems(profile: str, j: dict, policy: dict) -> list[str]:
+    """Prepare answer of gate >= 1.3 against the plan's resource policy:
+    every core container on policy core_cpuset, every QKDN container on
+    qkdn_cpuset and running for ALL profiles (same background load), and for
+    QKD profiles the KME pools ready (9 nodes online, min link >= threshold)."""
+    probs = []
+    rp = j.get('resource_policy')
+    if not isinstance(rp, dict) or not isinstance(rp.get('containers'), dict):
+        return [f'resource_policy missing: {rp}']
+    cs = rp['containers']
+    for name in CORE_CONTAINERS:
+        if cs.get(name) != policy['core_cpuset']:
+            probs.append(f'cpuset {name}={cs.get(name)!r} != {policy["core_cpuset"]}')
+    for name in QKDN_CONTAINERS:
+        if cs.get(name) != policy['qkdn_cpuset']:
+            probs.append(f'cpuset {name}={cs.get(name)!r} != {policy["qkdn_cpuset"]}')
+    q = j.get('qkdn') or {}
+    if q.get('running') is not True:
+        probs.append(f'qkdn must run for every profile: running={q.get("running")!r}')
+    if profile in QKD_PROFILES:
+        r = q.get('ready') if isinstance(q.get('ready'), dict) else {}
+        online, low = _count(r.get('nodes_online')), _count(r.get('min_link_available_bits'))
+        thr = _count(r.get('threshold_bits'))
+        if online != QKDN_NODES:
+            probs.append(f'qkdn nodes_online {online!r} != {QKDN_NODES}')
+        if low is None or thr is None or thr < policy['qkdn_min_link_bits'] or low < thr:
+            probs.append(f'qkdn pool not ready: {r}')
+    return probs
 
 
 class GateError(Exception):
@@ -255,12 +327,17 @@ class VmaGate:
         return j
 
     def prepare(self, profile: str, run_id: str, expect_subscribers: int,
-                gate_v12: bool = False, conn_max_age_s: int | None = None) -> dict:
+                gate_v12: bool = False, conn_max_age_s: int | None = None,
+                resource_policy: dict | None = None, gate_v13: bool = False) -> dict:
         """gate_v12: the gate reported version >= 1.2 (cipher/psk/kex and
         conn_policy are then required).  conn_max_age_s: the plan's value,
-        which VM A's conn_policy must equal (None = plan does not fix it)."""
+        which VM A's conn_policy must equal (None = plan does not fix it).
+        resource_policy: the plan's CPU isolation / QKDN policy; needs gate
+        >= 1.3 and is checked with resource_policy_problems()."""
         if profile in QKD_PROFILES and not gate_v12:
             raise GateError(f'profile {profile} needs gate >= 1.2')
+        if resource_policy is not None and not gate_v13:
+            raise GateError('a plan with resource_policy needs gate >= 1.3')
         if conn_max_age_s is not None and not gate_v12:
             raise GateError('a plan with conn_max_age_s needs gate >= 1.2')
         j = self.call('prepare', profile, run_id)
@@ -288,6 +365,8 @@ class VmaGate:
                 problems.append(f'conn_policy.fresh_per_request must be false: {cp}')
             if profile in QKD_PROFILES and (j.get('qkdn') or {}).get('healthy') is not True:
                 problems.append(f'qkdn not healthy: {j.get("qkdn")}')
+        if resource_policy is not None:
+            problems += resource_policy_problems(profile, j, resource_policy)
         sub = j.get('subscribers') or {}
         if not isinstance(sub.get('count'), int) or sub['count'] < expect_subscribers:
             problems.append(f'subscribers {sub} < {expect_subscribers}')

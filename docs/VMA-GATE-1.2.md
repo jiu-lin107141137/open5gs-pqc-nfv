@@ -181,3 +181,65 @@ VM B 不因下列情況停止矩陣，而是寫入該場 `vma.json` 的 `flags`�
 - 建議同時回報各節點的最小鏈路可發送數 `kme_pool_min_link`（`/status` 各 peer `stored_key_count` 的最小值），
   正式矩陣的 pre-check 若任一節點為 0 應拒絕開始（以 `qkdn_pool_empty` 失敗，不重試）。
 - `enc_keys/insufficient_local_keys` 計入 `kme_failures_by_reason`（已實作）；VM B 經 `key_request_failures` 標為 `qkd_key_failures`。
+
+## 10. gate 1.3：CPU 隔離與 QKDN 就緒（2026-11-29，正式量測前必須部署）
+
+背景見 `docs/QKD-PERFORMANCE-INTEGRATION.md` §3.1.4。VM A 為 6 vCPU。QKDN 的 BB84 模擬在補鑰時可吃滿 3～5 核；
+與 NF 共用 CPU 時，取鑰延遲曾達 35 s，NF 取鑰逾時為 3 s。VM B 只在 `gate_version` ≥ 1.3 時送出含 `resource_policy` 的計畫。
+
+### 10.1 部署
+- 四組 profile 的核心 compose（`runtime/deployment/<profile>.json`）裡，db 和 10 個 NF 都要直接寫 `cpuset: "0-2"`。
+  不要另外用 override 檔，`prepare` 重建後 cpuset 必須保留。改完後重新記錄每個 compose 的 SHA。
+- QKDN manager 和 node-a～i 寫 `cpuset: "3-5"`。
+- **四組都讓 QKDN 持續運作**，矩陣中不啟動、也不停止 QKDN。
+  - Williams 順序每場都會換 profile，每次重新補鑰要 10～15 分鐘，無法做到。
+  - 這樣四組的背景負載一致，`qkdn.running` 一律回報 `true`。
+- QKDN 程式和設定不變（telemetry、poll、target_bits 都不改）。
+
+### 10.2 `prepare` 新增
+- `resource_policy.containers`：用 `docker inspect` 讀出 21 個容器實際的 `HostConfig.CpusetCpus`。
+  核心容器名稱用 db、nrf…upf，QKDN 用 `qkdn-manager`、`qkdn-node-a`～`i`。
+  ```json
+  "resource_policy":{"containers":{"db":"0-2","amf":"0-2","...":"0-2","qkdn-manager":"3-5","qkdn-node-a":"3-5","...":"3-5"}}
+  ```
+- `qkdn.running`：四組都要是 `true`。
+- `qkdn.ready`（只有 qkd、pqc-qkd 需要；classical、pqc 回 `null`）：
+  - 核心重建完成後，每 15 s 讀一次 manager status，直到同時滿足以下兩項：
+    - 9 個節點的 telemetry 都是 `online`，不是只看容器在跑；
+    - 36 條鏈路兩端共 72 個 KMA `available` 的最小值 ≥ `threshold_bits`（16384，即 target_bits 的 50%）。
+  - 最多等 900 s，超過就以 `qkdn_not_ready` 失敗，不重試。
+  ```json
+  "qkdn":{"running":true,"healthy":true,"ready":{"nodes_online":9,"min_link_available_bits":27904,
+          "threshold_bits":16384,"waited_s":12,"checked_utc":"...Z"}}
+  ```
+- VM B 會比對計畫的 `resource_policy`。任何容器的 cpuset 不符、QKDN 沒在跑，或 QKD 組的金鑰池未就緒，都視為 prepare 失敗。
+  失敗後 VM B 會送 `abort`，然後停止矩陣。
+
+### 10.3 `post-check` 新增（窗口 `[t0, end)`）
+```json
+"resource_policy":{"containers":{"...":"0-2"},"cpuset_changed":false},
+"qkdn_health":{"samples":5,"not_online_samples":0},
+"sbi_events":{"slow_responses":0,"buffered_input_releases":0,"connection_timer_expired":0,
+              "smf_unhandled_sbi_events":0,"slow_by_pair":{"amf->smf":0}},
+"qkd":{"...":"...","kme_latency_ms":{"n":40,"p50":105.2,"p99":2854.6,"max":2854.6}}
+```
+| 欄位 | 來源 |
+|---|---|
+| `resource_policy.cpuset_changed` | post-check 時再 inspect 一次。21 個容器的 ID、StartedAt、cpuset 與 prepare 時相同就填 `false`，不同填 `true`，無法判斷填 `null` |
+| `qkdn_health` | 窗口內每 60 s 的 manager status；只要有任一節點不是 online，該筆樣本就算一次 `not_online_samples` |
+| `sbi_events.slow_responses` | 9 個 NF 日誌中 `SBI slow response` 的行數；`slow_by_pair` 依「來源→目標」分組計數 |
+| `sbi_events.buffered_input_releases` | `SBI buffered TLS input without socket event` 的行數 |
+| `sbi_events.connection_timer_expired` | `Connection timer expired` 的行數 |
+| `sbi_events.smf_unhandled_sbi_events` | SMF 日誌 `No handler for event OGS_EVENT_NAME_SBI_SERVER` 的行數（session 卡在 wait_5gc_sm_policy_association） |
+| `qkd.kme_latency_ms` | 窗口內 KME audit 行（enc_keys + dec_keys）的處理時間分佈，用 nearest-rank 計算 |
+
+VM B 照實標記這些情況，不會因此停止矩陣：`cpuset_changed`／`cpuset_unverified`、`qkdn_degraded`、`qkdn_health_missing`、
+`sbi_slow_responses`、`sbi_timeouts`、`smf_stuck_context`、`sbi_events_missing`、`kme_slow`（max ≥ 3000 ms）、`kme_latency_missing`。
+session 沒有歸零的話，post-check 本來就會失敗（`counters_after.zero`），矩陣會停下。
+
+### 10.4 驗收
+1. VM A 自測：
+   - 四組各跑一次 prepare → post-check（不接 UE 也可以），逐一確認 21 個 cpuset 值。
+   - pqc-qkd 的 prepare 要回報 `qkdn.ready`。
+   - 刻意把一個 NF 的 cpuset 改成 0-5，下一次 prepare 應該恢復成 0-2（因為設定寫在 compose 裡）。
+2. VM B：用 `--core-cpuset 0-2 --qkdn-cpuset 3-5` 產生試跑計畫，四組各跑 1 場 10 UE、60 s，人工核對結果。

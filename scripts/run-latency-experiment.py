@@ -29,6 +29,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -332,6 +333,12 @@ def main():
                         '(classical,pqc,qkd,pqc-qkd; QKD profiles need gate >= 1.2)')
     g.add_argument('--conn-max-age-s', type=int, default=None,
                    help='SBI connection max age VM A must report in prepare (gate >= 1.2)')
+    g.add_argument('--core-cpuset', default=None,
+                   help='cpuset every core container (db + 10 NF) must have, e.g. 0-2 (gate >= 1.3)')
+    g.add_argument('--qkdn-cpuset', default=None,
+                   help='cpuset of the QKDN manager + 9 nodes, e.g. 3-5 (gate >= 1.3)')
+    g.add_argument('--qkdn-min-link-bits', type=int, default=16384,
+                   help='QKD runs start only when every KME link has at least this many bits')
     g.add_argument('--matrix', metavar='PLAN.json', help='run a plan with the VM A gate')
     g.add_argument('--max-runs', type=int, default=None, help='stop after this many runs')
     g.add_argument('--vma-user', default=None, help='VM A account running the gate')
@@ -359,10 +366,21 @@ def main():
             ap.error(f'gNB variant {a.gnb_variant} not allowed in formal mode')
         if a.conn_max_age_s is not None and a.conn_max_age_s < 0:
             ap.error('--conn-max-age-s must be >= 0')
+        if (a.core_cpuset is None) != (a.qkdn_cpuset is None):
+            ap.error('--core-cpuset and --qkdn-cpuset go together')
+        if a.formal and len(a.profiles.split(',')) == 4 and a.core_cpuset is None:
+            ap.error('a formal four-profile plan needs --core-cpuset and --qkdn-cpuset')
+        rp = None
+        if a.core_cpuset is not None:
+            if not all(re.fullmatch(r'[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*', x)
+                       for x in (a.core_cpuset, a.qkdn_cpuset)):
+                ap.error('cpuset must look like 0-2 or 0,1,2')
+            rp = {'core_cpuset': a.core_cpuset, 'qkdn_cpuset': a.qkdn_cpuset,
+                  'qkdn_running': 'all_profiles', 'qkdn_min_link_bits': a.qkdn_min_link_bits}
         try:
             plan = mx.make_plan(ues, a.repeats, a.duration, a.interval, a.gnb_variant,
                                 'formal' if a.formal else 'trial',
-                                tuple(a.profiles.split(',')), a.conn_max_age_s)
+                                tuple(a.profiles.split(',')), a.conn_max_age_s, rp)
         except ValueError as ex:
             ap.error(str(ex))
         Path(a.make_plan).write_text(json.dumps(plan, indent=2))

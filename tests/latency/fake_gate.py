@@ -18,6 +18,32 @@ SPEC = {'status': [], 'prepare': ['profile', 'run_id'],
 mode = os.environ.get('FAKE_GATE_MODE', 'ok')
 ver = os.environ.get('FAKE_GATE_VERSION', '1')
 v12 = tuple(int(x) for x in (ver.split('.') + ['0', '0'])[:2]) >= (1, 2)
+v13 = tuple(int(x) for x in (ver.split('.') + ['0', '0'])[:2]) >= (1, 3)
+CORE = 'db nrf amf smf ausf udm udr pcf nssf bsf upf'.split()
+QKDN = ['qkdn-manager'] + [f'qkdn-node-{c}' for c in 'abcdefghi']
+
+
+def v13_prepare(prof):
+    cs = {n: os.environ.get('FAKE_GATE_CORE_CPUSET', '0-2') for n in CORE}
+    cs.update({n: '3-5' for n in QKDN})
+    if mode == 'cpusetwrong':
+        cs['amf'] = '0-5'
+    low = 1000 if mode == 'poolnotready' else 27904
+    return {'resource_policy': {'containers': cs},
+            'qkdn': {'running': True, 'healthy': True, 'kme_pool': {'a': 1000},
+                     'ready': ({'nodes_online': 9, 'min_link_available_bits': low,
+                                'threshold_bits': 16384, 'waited_s': 3}
+                               if prof in ('qkd', 'pqc-qkd') else None)}}
+
+
+def v13_post(prof):
+    return {'resource_policy': {'containers': {}, 'cpuset_changed': False},
+            'qkdn_health': {'samples': 5, 'not_online_samples': 0},
+            'sbi_events': {'slow_responses': 2 if mode == 'kmeslow' else 0,
+                           'buffered_input_releases': 0, 'connection_timer_expired': 0,
+                           'smf_unhandled_sbi_events': 0},
+            'kme_latency_ms': {'max': 3200.0 if mode == 'kmeslow' else 900.0, 'p50': 100.0,
+                               'p99': 800.0, 'n': 40}}
 TLS = {'classical': {'protocol': 'TLSv1.3', 'group': 'x25519', 'signature': 'rsa_pss_rsae_sha256',
                      'verification': 'OK', 'cipher': 'TLS_AES_256_GCM_SHA384', 'psk': 'no', 'kex': 'dhe'},
        'pqc': {'protocol': 'TLSv1.3', 'group': 'X25519MLKEM768', 'signature': 'mldsa65',
@@ -70,7 +96,8 @@ if verb == 'prepare':
                              'fresh_per_request': False},
              'startup_policy': {'nrf_warmup_s': 0, 'nf_warmup_s': 10},
              'qkdn': ({'healthy': True, 'kme_pool': {'a': 1000}} if prof in ('qkd', 'pqc-qkd') else None)}
-            if v12 else {})})
+            if v12 else {}),
+         **(v13_prepare(prof) if v13 else {})})
 def v12_post():
     prof = open(PROFILE_FILE).read() if PROFILE_FILE else 'classical'
     kex = KEX[prof] if mode != 'wrongkex' else ('psk_dhe_ke' if KEX[prof] == 'dhe' else 'dhe')
@@ -89,6 +116,18 @@ def v12_post():
                 'km_traffic_file': '/x/monitor/km-bytes.csv'} if qkd else {})}
 
 
+def post_tls_qkd():
+    body = v12_post() if v12 else {}
+    if v13:
+        prof = open(PROFILE_FILE).read() if PROFILE_FILE else 'classical'
+        extra = v13_post(prof)
+        kme = extra.pop('kme_latency_ms')
+        if body.get('qkd') is not None:
+            body['qkd'] = dict(body['qkd'], kme_latency_ms=kme)
+        body.update(extra)
+    return body
+
+
 if verb == 'post-check':
     exp = int(args[3])
     got = exp if mode != 'mismatch' else exp - 1
@@ -98,7 +137,7 @@ if verb == 'post-check':
                       'expected': exp, 'match': got == exp,
                       'unmatched_established': [], 'unmatched_released': []},
          'counters_after': {'amf_registered_ues': 0, 'smf_sessions': 0, 'zero': True},
-         **(v12_post() if v12 else {}),
+         **post_tls_qkd(),
          **({'sbi_bytes_file': '/x/monitor/sbi-bytes.csv', 'sbi_pcap_file': '/x/monitor/sbi.pcap',
              'capture_drops': int(os.environ['FAKE_GATE_DROPS'])}
             if 'FAKE_GATE_DROPS' in os.environ else {}),

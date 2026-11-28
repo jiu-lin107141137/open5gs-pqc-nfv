@@ -149,6 +149,52 @@ VM A 兩組各 1 h 都沒有重現逾時，但 pqc-qkd 有一筆同類 GET 耗�
 
 限制：重現用的是人為觸發，AMF 裡是哪個 timer 或事件造成「只跑一筆傳輸」的那一輪，沒有直接證據。2026-11-26 的兩次 10 s 逾時沒有封包層證據，只能說和這個機制相符。
 
+### 3.1.4 VM 資源、QKDN CPU 隔離與 pqc-qkd 長測（2026-11-28～29）
+
+**時序**
+- **2026-11-27 第 11 項未通過**：VM A 4 vCPU／12 GB，VM B 4 vCPU／12.6 GB，宿主機 8 實體核心（16 邏輯）／24 GB。
+  兩台 VM 的記憶體加總超過實體容量，而且 QKDN 補鑰要 3～5 核，VM A load1 達 70～79。
+- **重新配置**：VM A 改成 6 vCPU／16 GB，VM B 改成 2 vCPU／4 GB；量測期間兩台都暫停自動更新（只 stop、不 disable）。
+- **classical 10 UE、60 分鐘**，NF 不限核：3600／3600 成功，9 個 NF 的 SBI 警告都是 0。
+- **只開 QKDN，不接 UE**：
+  - 金鑰池空的時候，QKDN 合計平均 3.39 核、峰值 5.45 核；
+  - 補滿後仍約 1.6 核，主要是 telemetry 每 1 s 一次、generation 每 10 s 輪詢一次。
+- **classical 10 UE、60 分鐘，cpuset 為 NF 0-3、QKDN 4-5**：3599／3600 成功，SBI 警告是 0。
+  跳過的 1 個觸發是 UERANSIM UE 的 RRC 執行緒停頓約 110 ms，UAC 檢查逾時，PDU 請求沒有送出。
+  NGAP 封包可以證實這一點。
+- **pqc-qkd 10 UE、60 分鐘，同一 cpuset：失敗**。
+  - 約 15 分鐘後，金鑰池低於門檻，開始補鑰，QKDN 吃滿 2 核。
+  - KME 的 enc_keys 最慢 34.9 s，NF 取鑰的逾時是 3 s。
+  - 連帶造成 SMF→PCF 504、AMF 收到 SMF 504，10 個 UE 同時失敗。
+  - 約 14 分鐘後補鑰完成才恢復，時間和開機時從空池補滿的時間相同。
+  - 另外，SMF 在 `smf_gsm_state_wait_5gc_sm_policy_association` 等待時逾時，session 沒有清理（No handler for event OGS_EVENT_NAME_SBI_SERVER），
+    3 個 UE 到結束都無法恢復。這是 Open5GS 上游的行為，未修改，列為已知限制。
+- **cpuset 改成 NF 0-2、QKDN 3-5**：用 `docker update` 即時修改，沒有重啟容器。
+  - 核心運作但沒有 UE 時，NF 之間的 SBI 連線每 60 s 重建一次，持續消耗金鑰，所以池子不會到 36/36 target_reached。
+  - 就緒條件改成：72 個 KMA available 都 ≥ target_bits 的 50%，而且 9 個節點都 online。
+- **pqc-qkd 100 UE、300 s**：2942／2942 成功、0 次重試，沒有取鑰失敗或回退，session 歸零。
+  - 啟動那一分鐘，446 筆 SBI ≥ 1 s，全部出現在冷連線上：多跳依賴同時建立連線，加上 enc_keys 要 1～2.8 s。
+  - 穩定期的中位數 22 ms。QKDN 一直用掉約 2.9 核（3 核）。
+  - VM B 只有 2 vCPU，排程 p99 61 ms，沒過門檻；VM B 4 vCPU 時，歷次 100 UE 都在約 22 ms。因此 VM B 改回 4 vCPU。
+
+**正式量測的決定（使用者 2026-11-29）**
+- 用 gate 1.3（`docs/VMA-GATE-1.2.md` §10）：
+  - 四組的 compose 都直接寫 cpuset，NF+DB 用 0-2、QKDN 用 3-5；
+  - QKDN 四組都持續運作；
+  - QKD 組每場 prepare 都要等金鑰池就緒；
+  - post-check 回報 cpuset 是否改變、QKDN 健康、SBI 事件、KME 延遲分佈。
+- **第 11 項驗收標準**：
+  - classical 照原標準（SBI ≥ 1 s 為 0）。
+  - QKD 組不再要求 60 分鐘長測（長時間一定會碰到補鑰），改成正式條件下的 300 s 場次。條件是：
+    - 沒有 SBI 逾時；
+    - 沒有取鑰失敗或回退；
+    - 沒有卡住的 session。
+  - 啟動期間的 SBI ≥ 1 s 只記錄（`sbi_slow_responses`），不算失敗。
+- **分析時**：初次註冊（kind=initial）和穩定期的重新註冊（rereg）分開報告；每場都附 KME 延遲分佈。
+- **報告須註明**：
+  - QKDN 是模擬，跑在 3 個專用 vCPU 上，而且接近飽和，KME 延遲因此被放大，不代表實體 QKD 設備；
+  - 兩台 VM 合計 10 vCPU，超過實體 8 核，但在 16 個邏輯處理器以內。
+
 ### 3.2 KME／manager 的安全日誌（docker logs 可讀）
 
 KME 每個 ETSI 014 請求輸出一行 JSON 到 stdout（不含金鑰、material、base64、HTTP 內容或例外文字）：
