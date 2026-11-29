@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Aggregate the four-profile formal matrix (classical / pqc / qkd / pqc-qkd,
-gate 1.2, plan formal-qkd4-full.json) into tables, figures and SUMMARY.md.
+gate >= 1.2, four-profile plan) into tables, figures and SUMMARY.md.
 
 The two-profile script aggregate_formal.py is left unchanged (it reproduces the
 finished ctrl-on report); this script reuses its loaders' definitions and
@@ -136,6 +136,8 @@ def load_runs(vmb: Path, vma: Path | None, plan_sha: str):
         r = {'run_id': d.name, 'profile': prof, 'ues': int(uedir[2:]), 'rep': int(repdir[3:]),
              'idx': (v.get('plan_entry') or {}).get('idx'), 't0_utc': m['t0_utc'], 't0': t0,
              'duration_s': dur, 'gate_version': (v.get('status_before') or {}).get('gate_version'),
+             'nf_commit': (v.get('status_before') or {}).get('git_commit'),
+             'gate_commit': (v.get('status_before') or {}).get('gate_source_commit'),
              'tls_group_prepare': (pr.get('tls_evidence') or {}).get('group'),
              'tls_kex_prepare': (pr.get('tls_evidence') or {}).get('kex'),
              'conn_max_age_s': (pr.get('conn_policy') or {}).get('max_age_s'),
@@ -526,6 +528,17 @@ def fmt(v, f='{:.1f}'):
     return '–' if v is None or (isinstance(v, float) and math.isnan(v)) else f.format(v)
 
 
+def build_line(runs: pd.DataFrame) -> str:
+    """Versions as recorded in each run's vma.json status_before (not hard-coded)."""
+    def vals(col):
+        if col not in runs:
+            return 'unknown'
+        u = runs.groupby(col, dropna=False).size()
+        return ', '.join(f'{str(k)[:7]} ({n} runs)' for k, n in u.items())
+    return (f'- Builds recorded per run: NF commit {vals("nf_commit")}; gate {vals("gate_version")}, '
+            f'gate commit {vals("gate_commit")}; both VMs share one physical host.')
+
+
 def write_summary(out, a, runs, excluded, lat, comp, grp, rcomp, first, problems):
     L = ['# Formal matrix: classical / PQC / QKD / PQC+QKD — aggregate results', '',
          f'Generated {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC} by `scripts/analysis/aggregate_qkd4.py` '
@@ -602,7 +615,7 @@ def write_summary(out, a, runs, excluded, lat, comp, grp, rcomp, first, problems
           'the source NF; KM (NF ↔ KME) traffic is captured on the QKDN bridge and kept apart.',
           '- Contrasts are pre-declared and not corrected for multiplicity; 3 runs per group is few, CIs mainly '
           'reflect run-to-run spread.',
-          '- Same build for all profiles (NF images b1dae1b, gate dfd911e); both VMs share one physical host.', '']
+          build_line(runs), '']
     (out / 'SUMMARY.md').write_text('\n'.join(L) + '\n')
 
 
