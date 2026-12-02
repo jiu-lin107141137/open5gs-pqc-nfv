@@ -20,6 +20,7 @@ SHA = 'f' * 64
 DUR = 20                       # short synthetic window (s)
 BASE_LAT = {'classical': 18.0, 'pqc': 19.0, 'qkd': 17.0, 'pqc-qkd': 20.0}
 FIRST_LAT = {'classical': 45.0, 'pqc': 50.0, 'qkd': 440.0, 'pqc-qkd': 660.0}
+PDU_EXTRA_MS = 10.0           # PDU Session established this long after the Accept
 
 
 def iso(t, z=False):
@@ -47,7 +48,8 @@ def make_run(vmb, vma, prof, n, rep, t0, flags=()):
             tr = t0 + u * 0.5 + k * 10
             lat = FIRST_LAT[prof] if (u == 0 and k == 0) else BASE_LAT[prof] + u * 0.1 + rep * 0.2
             rows.append({'ue': f'imsi-{u}', 'kind': 'initial' if k == 0 else 'rereg', 'slot_k': k,
-                         'first_request_utc': iso(tr), 'latency_ms': lat, 'attempts': 1, 'result': 'success',
+                         'first_request_utc': iso(tr), 'latency_ms': lat,
+                         'pdu_ok_utc': iso(tr + (lat + PDU_EXTRA_MS) / 1000), 'attempts': 1, 'result': 'success',
                          'in_window': 1})
     with open(d / 'registrations.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -172,9 +174,31 @@ class Aggregate4Tests(unittest.TestCase):
             for ext in ('png', 'svg', 'pdf'):
                 self.assertTrue((self.out / 'figures-zh' / f'{f}.{ext}').is_file(), f'{f}.{ext}')
         cap = (self.out / 'FIGURES-qkd4.zh-TW.md').read_text()
+        self.assertIn('Registration Request → Registration Accept', cap)
         self.assertIn('計入的正式 run：24 個', cap)
         self.assertIn('PQC+QKD 660 ms', cap)                      # first-registration median from the tables
         self.assertNotIn('nan', cap)
+
+    def test_endpoint_pdu(self):
+        """--endpoint pdu measures Request -> PDU Session established (Accept + PDU_EXTRA_MS here)."""
+        out = self.tmp / 'out-pdu'
+        p = subprocess.run([sys.executable, str(SCRIPT), '--vmb', str(self.tmp / 'vmb'), '--vma', str(self.tmp / 'vma'),
+                            '--plan', str(self.tmp / 'plan.json'), '--out', str(out), '--bootstrap', '200',
+                            '--expect-runs', '25', '--endpoint', 'pdu'], capture_output=True, text=True)
+        self.assertIn('"runs": 24', p.stdout, p.stderr[-3000:])
+        with open(out / 'tables' / 'first_registration.csv') as f:
+            first = {r['profile']: r for r in csv.DictReader(f)}
+        self.assertAlmostEqual(float(first['pqc-qkd']['p50_ms']), 660.0 + PDU_EXTRA_MS, places=3)
+        with open(out / 'tables' / 'latency_contrasts.csv') as f:
+            rr = [r for r in csv.DictReader(f) if r['kind'] == 'rereg' and r['ues'] == '10'
+                  and r['contrast'] == 'PQC - Classical']
+        self.assertAlmostEqual(float(rr[0]['diff_mean_ms']), 1.0, places=3)      # constant offset cancels
+        self.assertEqual(json.loads((out / 'inputs.json').read_text())['endpoint'], 'pdu')
+        self.assertIn('Request → PDU Session established', (out / 'SUMMARY.md').read_text())
+        z = subprocess.run([sys.executable, str(ROOT / 'scripts/analysis/report_zh.py'), '--qkd4', str(out)],
+                           capture_output=True, text=True)
+        self.assertEqual(z.returncode, 0, z.stderr[-3000:])
+        self.assertIn('PDU Session 建立成功', (out / 'FIGURES-qkd4.zh-TW.md').read_text())
 
 
 if __name__ == '__main__':

@@ -79,6 +79,14 @@ CPU_ENTITIES = SBI_NFS + ('upf', 'db', 'tcpdump', 'tcpdump-km', 'host')
 KEX = {'classical': 'dhe', 'pqc': 'dhe', 'qkd': 'psk_ke', 'pqc-qkd': 'psk_dhe_ke'}
 KINDS = ('rereg', 'initial')
 TLS_PRE_MARGIN_S = 1.0
+# Latency end point (set from --endpoint in main): 'accept' = Registration Accept received,
+# 'pdu' = 'PDU Session establishment is successful' (registration + PDU session). Start is always
+# the first Registration Request of the flow (UE log, UE clock).
+ENDPOINT = 'accept'
+EP_ARROW = {'accept': 'Request → Accept', 'pdu': 'Request → PDU Session established'}
+EP_ASCII = {'accept': 'Request -> Accept', 'pdu': 'Request -> PDU Session established'}
+EP_DEF = {'accept': 'first Registration Request → Registration Accept received',
+          'pdu': 'first Registration Request → PDU Session establishment is successful (registration + PDU session)'}
 TS_RE = re.compile(r'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s')
 NEEDLES = {'keys_consumed': '[QKDN-PSK] SBI client connection key identity fingerprint=',
            'prefetched': '[QKDN-PSK] SBI client prefetched key identity fingerprint=',
@@ -152,6 +160,15 @@ def load_runs(vmb: Path, vma: Path | None, plan_sha: str):
         f.loc[f['first_request_utc'].map(utc).idxmin(), 'first_of_run'] = True
         f = f[f['in_window'] == 1].copy()
         f['run_id'], f['profile'], f['ues'], f['rep'] = d.name, prof, r['ues'], r['rep']
+        if ENDPOINT == 'pdu':
+            # Request -> 'PDU Session establishment is successful' (UE log); a flow without it
+            # (no Accept, or no PDU session) is a failure, never 0 ms.
+            if 'pdu_ok_utc' not in f:
+                raise SystemExit(f'{d}: registrations.csv has no pdu_ok_utc column (needed for --endpoint pdu)')
+            ok = f['latency_ms'].notna() & f['pdu_ok_utc'].notna()
+            f['latency_ms'] = np.where(ok, (f['pdu_ok_utc'].where(ok).map(lambda x: utc(x) if isinstance(x, str) else np.nan)
+                                            - f['first_request_utc'].map(utc)) * 1000.0, np.nan)
+            f['latency_ms'] = f['latency_ms'].round(3)
         f['accepted'] = f['latency_ms'].notna()
         f['retried'] = f['attempts'] > 1
         flows.append(f[['run_id', 'profile', 'ues', 'rep', 'ue', 'kind', 'slot_k', 'first_request_utc',
@@ -535,12 +552,13 @@ def write_summary(out, a, runs, excluded, lat, comp, grp, rcomp, first, problems
          f'- Excluded runs (flags {", ".join(sorted(EXCLUDE_FLAGS))}): **{len(excluded)}**'
          + ('' if excluded.empty else ' — ' + ', '.join(f'{r.run_id} ({r.reason})' for r in excluded.itertuples())),
          f'- Data problems found by the script: **{len(problems)}**' + ('' if not problems else ' (inputs.json)'),
-         '- VM A evidence: ' + ('included' if a.vma else '**not given — VM B preview only**'), '']
+         '- VM A evidence: ' + ('included' if a.vma else '**not given — VM B preview only**'),
+         f'- Latency end point: **{EP_ARROW[ENDPOINT]}** (`--endpoint {ENDPOINT}`)', '']
     for kind, nm in (('rereg', 'Re-registration'), ('initial', 'Initial registration')):
         d = lat[lat.kind == kind]
         if d.empty:
             continue
-        L += [f'## {nm} latency (ms, Request → Accept, UE clock)', '',
+        L += [f'## {nm} latency (ms, {EP_ARROW[ENDPOINT]}, UE clock)', '',
               '| N | ' + ' | '.join(f'p50 {SHORT[p]}' for p in PROFILES) + ' | '
               + ' | '.join(f'p95 {SHORT[p]}' for p in PROFILES) + ' | success (all) |',
               '|' + '---:|' * (2 * len(PROFILES) + 2)]
@@ -585,7 +603,7 @@ def write_summary(out, a, runs, excluded, lat, comp, grp, rcomp, first, problems
                  [('9 NFs', 'cpu_core9_sum'), ('QKDN', 'cpu_qkdn_sum')], '{:.1f}')
         L += tab('NF ↔ KME traffic (QKDN bridge; not part of SBI)', [('KiB/s', 'km_kib_s')], '{:.2f}')
     L += ['## Definitions and limitations', '',
-          '- Latency: first Registration Request → Registration Accept in the UE log (1 ms resolution); flows whose '
+          f'- Latency: {EP_DEF[ENDPOINT]} in the UE log (1 ms resolution); flows whose '
           'first Request lies in [T0, T0+300 s). Failures are counted, never set to 0 ms.',
           '- Connection max age 60 s for all four profiles (libcurl CURLOPT_MAXLIFETIME_CONN): a connection older than '
           '60 s is not reused by a new request; connections opened together expire together, so handshakes come '
@@ -616,7 +634,11 @@ def main():
     ap.add_argument('--bootstrap', type=int, default=2000)
     ap.add_argument('--seed', type=int, default=20261127)
     ap.add_argument('--expect-runs', type=int, default=132)
+    ap.add_argument('--endpoint', choices=('accept', 'pdu'), default='accept',
+                    help='latency end point: Registration Accept (default) or PDU Session established')
     a = ap.parse_args()
+    global ENDPOINT
+    ENDPOINT = a.endpoint
     plan = json.loads(a.plan.read_text())
     out = a.out
     for sub in ('tables', 'figures'):
@@ -663,7 +685,7 @@ def main():
         nm = 'Re-registration' if kind == 'rereg' else 'Initial registration'
         lines(d, ['p50_ms', 'p95_ms', 'p99_ms'], ['Median (p50)', 'p95', 'p99'], 'Latency (ms)',
               f'latency_vs_ues_{kind}', F,
-              f'{nm} latency vs load (Request -> Accept, UE clock; band on p50 = 95% cluster-bootstrap CI)',
+              f'{nm} latency vs load ({EP_ASCII[ENDPOINT]}, UE clock; band on p50 = 95% cluster-bootstrap CI)',
               band={'p50_ms': ('p50_ci_lo', 'p50_ci_hi')})
         diff_panels(comp[comp.kind == kind], 'diff_mean_ms', 'diff_mean_ci_lo', 'diff_mean_ci_hi',
                     'Mean difference (ms)', f'latency_diff_mean_{kind}', F,
@@ -693,7 +715,7 @@ def main():
     inp = {'created_utc': dt.datetime.now(dt.timezone.utc).isoformat(), 'vmb': str(a.vmb),
            'vma': str(a.vma) if a.vma else None, 'plan': str(a.plan), 'plan_sha256': plan['sha256'],
            'runs': len(runs), 'excluded': len(excluded), 'flows_in_window': len(flows),
-           'bootstrap': a.bootstrap, 'seed': a.seed,
+           'bootstrap': a.bootstrap, 'seed': a.seed, 'endpoint': ENDPOINT,
            'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'problems': problems}
     (out / 'inputs.json').write_text(json.dumps(inp, indent=2))
     write_summary(out, a, runs, excluded, lat, comp, grp, rcomp, first, problems)

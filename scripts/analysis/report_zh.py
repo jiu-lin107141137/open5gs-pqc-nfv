@@ -15,6 +15,7 @@ OUT/FIGURES-qkd4.zh-TW.md (one caption section per figure, numbers from the tabl
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import numpy as np
 import pandas as pd
@@ -423,6 +424,11 @@ Q4_DASH = {'classical': '-', 'pqc': '--', 'qkd': ':', 'pqc-qkd': '-.'}
 Q4_CONTRASTS = ('PQC - Classical', 'QKD - Classical', 'PQC+QKD - Classical', 'PQC+QKD - PQC')
 Q4_INK, Q4_INK2, Q4_MUTED, Q4_GRID, Q4_SURFACE = '#0b0b0b', '#52514e', '#8a8984', '#e4e3df', '#ffffff'
 Q4_FONT_FAMILY = 'Noto Sans CJK TC'
+# Latency end point of the aggregate being plotted (read from OUT/inputs.json 'endpoint').
+Q4_EP = 'accept'
+Q4_EP_ZH = {'accept': 'Registration Request → Registration Accept',
+            'pdu': 'Registration Request → PDU Session 建立成功'}
+Q4_EP_SHORT = {'accept': '終點 Registration Accept', 'pdu': '終點 PDU Session 建立'}
 Q4_TTC = ('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
           '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc')
 
@@ -603,7 +609,7 @@ def _q4_cdf(flows, out, ns):
         ax.set_xlim(0, max(float(np.percentile(sel['latency_ms'], 99.5)) * 1.15, 10))
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:.0%}'))
     axes[0].set_ylabel('累積比例')
-    _q4_head(fig, '重新註冊延遲的累積分布（CDF；橫軸截在第 99.5 百分位）')
+    _q4_head(fig, f'重新註冊延遲的累積分布（CDF；{Q4_EP_SHORT[Q4_EP]}；橫軸截在第 99.5 百分位）')
     _q4_save(fig, out, 'zh_latency_cdf_rereg')
 
 
@@ -626,7 +632,7 @@ def _q4_first(flows, out):
     ax.set_ylim(0, ax.get_ylim()[1] * 1.12)
     ax.set_ylabel('延遲（ms）')
     ax.grid(axis='x', visible=False)
-    ax.set_title('核心網重建後第一次註冊的延遲（每點一個 run，涵蓋所有 N；橫線為中位數）')
+    ax.set_title(f'核心網重建後第一次註冊的延遲（{Q4_EP_SHORT[Q4_EP]}；每點一個 run，涵蓋所有 N；橫線為中位數）')
     fig.tight_layout()
     _q4_save(fig, out, 'zh_first_registration')
 
@@ -675,11 +681,14 @@ def _q4_facts(lat, comp, first, flows, grp, rcomp, ev, runs):
     F['reps'] = int(runs['rep'].max())
     F['cdf_ns'] = [x for x in (1, 50, 100) if x in F['ns']]
     cdf, cnt = {}, {}
+    # threshold for the 'share at or below' sentence: pooled re-registration median rounded up to 10 ms
+    allr = flows[(flows.kind == 'rereg') & flows.accepted]['latency_ms']
+    F['cdf_thr'] = int(10 * np.ceil(allr.median() / 10)) if len(allr) else 20
     for nn in F['cdf_ns']:
         for p in Q4_PROFILES:
             v = flows[(flows.kind == 'rereg') & (flows.ues == nn) & (flows.profile == p) & flows.accepted]['latency_ms']
             if len(v):
-                cdf[(nn, p)] = ((v <= 20).mean(), (v <= 30).mean())
+                cdf[(nn, p)] = ((v <= F['cdf_thr']).mean(), (v <= F['cdf_thr'] + 10).mean())
                 cnt[(nn, p)] = len(v)
     F['cdf'] = cdf
     F['cdf_cnt_min'] = {nn: min(v for (m, _), v in cnt.items() if m == nn) for nn in F['cdf_ns']}
@@ -723,8 +732,13 @@ def write_qkd4_zh(out, font_file=None):
     from pathlib import Path
     import matplotlib
     matplotlib.use('Agg')
+    global Q4_EP
     out = Path(out)
     T = out / 'tables'
+    try:
+        Q4_EP = json.loads((out / 'inputs.json').read_text()).get('endpoint') or 'accept'
+    except (OSError, ValueError):
+        Q4_EP = 'accept'
     lat = pd.read_csv(T / 'latency_by_group.csv')
     comp = pd.read_csv(T / 'latency_contrasts.csv')
     first = pd.read_csv(T / 'first_registration.csv')
@@ -744,11 +758,11 @@ def write_qkd4_zh(out, font_file=None):
         d = lat[lat.kind == kind]
         _q4_lines(d, ['p50_ms', 'p95_ms', 'p99_ms'], ['中位數（p50）', 'p95', 'p99'], '延遲（ms）',
                   f'zh_latency_vs_ues_{kind}', FZ,
-                  f'{nm}延遲 vs. UE 數（Registration Request → Accept，UE 時鐘；p50 色帶 = 95% cluster bootstrap 信賴區間）',
+                  f'{nm}延遲 vs. UE 數（{Q4_EP_ZH[Q4_EP]}，UE 時鐘；p50 色帶 = 95% cluster bootstrap 信賴區間）',
                   band={'p50_ms': ('p50_ci_lo', 'p50_ci_hi')})
         _q4_diff(comp[comp.kind == kind], 'diff_mean_ms', 'diff_mean_ci_lo', 'diff_mean_ci_hi', '平均延遲差（ms）',
                  f'zh_latency_diff_{kind}', FZ,
-                 f'{nm}：平均延遲差與 95% cluster bootstrap 信賴區間'
+                 f'{nm}（{Q4_EP_SHORT[Q4_EP]}）：平均延遲差與 95% cluster bootstrap 信賴區間'
                  + ('（縱軸以 N ≥ 10 為範圍；N = 1 超出範圍者以箭頭標示數值）' if kind == 'initial' else ''),
                  clip_n=10 if kind == 'initial' else None)
         made += [f'zh_latency_vs_ues_{kind}', f'zh_latency_diff_{kind}']
@@ -798,7 +812,8 @@ def _q4_write_captions(out, F, made, runs):
     dur, R = F['dur'], F['reps']
     ns_txt = '、'.join(str(x) for x in F['ns'])
     sec('zh_latency_vs_ues_rereg', '重新註冊延遲 vs. UE 數',
-        '每個 UE 每 10 秒執行一次 deregister 後重新註冊，量 Registration Request → Accept 的時間；'
+        f'每個 UE 每 10 秒執行一次 deregister 後重新註冊，量 {Q4_EP_ZH[Q4_EP]} 的時間'
+        + ('（包含註冊後的 PDU Session 建立）' if Q4_EP == 'pdu' else '（不含 PDU Session 建立）') + '；'
         f'三格依序為 p50、p95、p99，每點合併 {R} 個 run 的所有註冊。',
         '四條線的線型與標記都不同，線尾另有文字標籤；p50 的淺色帶是 95% cluster bootstrap 信賴區間（先抽 run 再抽註冊）。',
         f'四種方案的 p50 都落在 {F["rr_p50"][0]:.0f}–{F["rr_p50"][1]:.0f} ms；p95 範圍：'
@@ -833,7 +848,7 @@ def _q4_write_captions(out, F, made, runs):
         sec('zh_latency_cdf_rereg', '重新註冊延遲的累積分布（CDF）',
             f'N = {"、".join(str(x) for x in F["cdf_ns"])} 下，重新註冊延遲的累積比例。',
             '曲線越靠左越快；曲線重疊表示分布幾乎相同。橫軸截在第 99.5 百分位，最長的尾端不在圖內。',
-            '；'.join(f'N = {nn}：≤ 20 ms 的比例 ' + '、'.join(f'{Q4_SHORT[p]} {cdf[(nn, p)][0]:.0%}' for p in Q4_PROFILES
+            '；'.join(f'N = {nn}：≤ {F["cdf_thr"]} ms 的比例 ' + '、'.join(f'{Q4_SHORT[p]} {cdf[(nn, p)][0]:.0%}' for p in Q4_PROFILES
                                                               if (nn, p) in cdf) for nn in F['cdf_ns']) + '。',
             f'N = {F["cdf_ns"][0]} 每方案只有 {F["cdf_cnt_min"][F["cdf_ns"][0]]} 次重新註冊，曲線呈階梯狀。')
     fr = F['first']
@@ -893,6 +908,7 @@ def _q4_write_captions(out, F, made, runs):
     head = ['# 四種方案論文圖表說明（中文版）', '',
             f'產生時間 {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M UTC}，由 `scripts/analysis/report_zh.py --qkd4` '
             '從 `aggregate_qkd4.py` 的 `tables/` 產生；文中數字都在執行時從表格計算，重跑分析即同步更新。', '',
+            f'- 延遲定義：{Q4_EP_ZH[Q4_EP]}（UE log，UE 時鐘，1 ms 解析度）。',
             f'- 計入的正式 run：{len(runs)} 個（' + '、'.join(f'{Q4_SHORT[p]} {(runs.profile == p).sum()}' for p in Q4_PROFILES)
             + f'），N = {ns_txt}，每組 {R} 個 run，每個 run {dur:.0f} 秒。',
             '- **共同規則**：藍色實線圓點 = Classical、橘色虛線方塊 = PQC、綠色點線三角 = QKD、黃色點劃線菱形 = PQC+QKD；'
